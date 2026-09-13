@@ -1,4 +1,4 @@
-# SCANIA Component X — Detección de outliers temporales multivariados (v3.2.0)
+# SCANIA Component X — Detección de outliers temporales multivariados (v3.2.1)
 
 TFM aplicado de mantenimiento predictivo: diseño, implementación y evaluación de tres modelos de aprendizaje profundo (LSTM Autoencoder, CNN-LSTM Autoencoder y Transformer Encoder simplificado) para detectar trayectorias operacionales atípicas potencialmente asociadas a eventos de reparación, sobre el dataset real SCANIA Component X.
 
@@ -6,7 +6,7 @@ TFM aplicado de mantenimiento predictivo: diseño, implementación y evaluación
 
 - Todo el proyecto se apoya en una arquitectura orientada a objetos: `ScaniaOutlierPipeline` orquesta las etapas (`CheckDataStage`, `EDAStage`, `PreprocessingWindowingStage`, `TrainingStage`, `EvaluationStage`, `ComparisonStage`, `ReportingStage`), y `PipelineContext` centraliza configuración, rutas, logging, la sesión de Spark y el `run_name` de cada ejecución.
 - La ejecución no depende de notebooks corridos a mano. El punto de entrada real es `main.py`, invocado siempre a través de scripts de orquestación (`scripts/run_colab_safe.py`, `scripts/run_learning_curve.py`) y una configuración centralizada por entorno (`config/config.debug.yaml`, `config/config.full.yaml`, `config/config.colab.yaml`).
-- `--run-name` identifica y separa cada experimento. En el flujo vigente (v3.2.0) son: `debug_025` (prueba de humo del pipeline, un único tamaño, no una serie 25→50→100→200), `learning_curve_n{N}_s{seed}` (estudio de suficiencia de datos, hipótesis específica 1) y `full` (resultado experimental principal). Ver sección 7 sobre por qué `debug_050/100/200` ya no forman parte del flujo.
+- `--run-name` identifica y separa cada experimento. En el flujo vigente (v3.2.1) son: `debug_025` (prueba de humo del pipeline, un único tamaño, no una serie 25→50→100→200), `learning_curve_n{N}_s{seed}` (estudio de suficiencia de datos, hipótesis específica 1) y `full` (resultado experimental principal). Ver sección 7 sobre por qué `debug_050/100/200` ya no forman parte del flujo.
 - Cada ejecución genera su propio `run_name`, y bajo ese identificador se guardan manifiestos, metadatos de preprocesamiento, configuraciones de modelo, métricas, predicciones y tablas comparativas — sin mezclar ejecuciones distintas entre sí.
 
 ## 2. Entorno de ejecución
@@ -172,7 +172,19 @@ Reglas invariantes: un modelo a la vez (nunca `--model all` en train/evaluate), 
 pytest -q
 ```
 
-24 tests, incluyendo `test_calibrated_scoring.py` (valida en datos sintéticos que la calibración por variable corrige la dominancia de una variable ruidosa) y `test_learning_curve_summary.py` (valida el parseo de tamaños/semillas y la agregación de resultados de la curva de aprendizaje).
+28 tests, incluyendo `test_calibrated_scoring.py` (valida en datos sintéticos que la calibración por variable corrige la dominancia de una variable ruidosa), `test_learning_curve_summary.py` (valida el parseo de tamaños/semillas y la agregación de resultados de la curva de aprendizaje) y `test_classical_baselines.py` (valida la extracción de características, el ajuste de Isolation Forest y el flujo de evaluación de punta a punta sobre datos sintéticos).
+
+## 14. Comparación con un baseline clásico de detección de outliers
+
+Complementa la comparación entre los tres modelos de aprendizaje profundo con Isolation Forest -un baseline clásico de detección de outliers, entrenado sobre las mismas ventanas de `experiments/runs/full`- para contrastar si el desempeño cercano al azar reportado en el TFM es específico del enfoque de reconstrucción no supervisada o una característica de la tarea y los datos. Se eligió Isolation Forest por ser la referencia estándar en la literatura de detección de outliers: no requiere ajustar una métrica de distancia (a diferencia de Local Outlier Factor) ni un kernel (a diferencia de One-Class SVM), y escala directamente a todo el conjunto de train sin necesitar una submuestra.
+
+Cada ventana se resume como la media y la desviación estándar de las 105 variables operacionales a lo largo de sus 30 pasos temporales (210 características), ya que Isolation Forest espera un vector plano por muestra, no una secuencia, y se entrena con el conjunto de train completo. La selección de umbral (curva Precision-Recall completa sobre validation) y la agregación a nivel vehículo (`p95_score`) reutilizan exactamente las mismas funciones que ya usan los modelos principales (`outlier_detection.best_f1_threshold`, `vehicle_level.aggregate_vehicle_scores`), para que la comparación sea directa.
+
+```bash
+python scripts/run_classical_baselines.py --config config/config.full.yaml
+```
+
+Requiere que `data/processed/windows/{train,validation,test}` correspondan al run `full` (revisa `data/processed/manifests/active_preparation.json`; si el último `--prepare-only` fue de otro `run_name`, vuelve a ejecutar el de `full` antes de correr este script). Genera `experiments/baselines_summary/{metrics,tables}/`.
 
 ## Estructura del repositorio
 
@@ -192,6 +204,7 @@ scania-component-x-outlier-detection/
 │   ├── check_raw_files.py
 │   ├── run_colab_safe.py
 │   ├── run_learning_curve.py
+│   ├── run_classical_baselines.py
 │   ├── build_study_summary.py
 │   └── build_learning_curve_summary.py
 ├── src/scania_outliers/
@@ -202,8 +215,9 @@ scania-component-x-outlier-detection/
 │   ├── datasets.py, outlier_detection.py, vehicle_level.py
 │   ├── model_evaluation.py, visualization.py
 │   ├── study_summary.py, learning_curve_summary.py
+│   ├── classical_baselines.py
 │   ├── run_state.py, config.py, cli.py
-├── tests/ (24 tests)
+├── tests/ (28 tests)
 ├── notebooks/ (00_run_full_pipeline_colab, 01_exploratory_analysis, 02_visual_results, 03_model_interpretation)
 └── docs/
     ├── architecture.md, methodology.md, troubleshooting.md

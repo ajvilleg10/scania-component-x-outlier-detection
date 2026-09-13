@@ -3,7 +3,7 @@ project:
   package_name: scania_outliers
   seed: 42
   objective: outlier_detection_multivariate_time_series
-  version: 3.2.0
+  version: 3.2.1
 environment:
   platform: google_colab
   use_drive: true
