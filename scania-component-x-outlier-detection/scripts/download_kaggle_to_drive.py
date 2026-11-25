@@ -18,7 +18,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Descarga el dataset SCANIA Component X desde KaggleHub y copia los CSV a Google Drive/data/raw."
     )
-    parser.add_argument("--config", default="config/config.colab.yaml", help="Archivo YAML de configuración.")
+    parser.add_argument("--config", default="config/config.study.yaml", help="Archivo YAML de configuración.")
     parser.add_argument("--dataset", default=None, help="Slug de Kaggle, por ejemplo tapanbatla/scania-component-x-dataset-2025.")
     parser.add_argument("--raw-dir", default=None, help="Directorio destino data/raw en Google Drive.")
     parser.add_argument("--force", action="store_true", help="Sobrescribe archivos existentes en raw_dir.")

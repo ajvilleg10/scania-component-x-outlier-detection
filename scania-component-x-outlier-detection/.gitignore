@@ -12,13 +12,13 @@ venv/
 .idea/
 
 # Runtime data and ML artifacts live in Google Drive, not Git
-data/
-experiments/
-outputs/
-models/
-reports/
-runs/
-mlruns/
+/data/
+/experiments/
+/outputs/
+/models/
+/reports/
+/runs/
+/mlruns/
 
 # Large/generated artifacts
 *.csv
@@ -36,3 +36,7 @@ mlruns/
 # OS
 .DS_Store
 Thumbs.db
+
+*.egg-info/
+build/
+dist/

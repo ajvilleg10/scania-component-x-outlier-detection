@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from scania_outliers.run_state import preparation_fingerprint, validate_active_preparation, write_active_preparation
+from scania_outliers.infrastructure.run_state import preparation_fingerprint, validate_active_preparation, write_active_preparation
 
 
 def _config(tmp_path: Path):

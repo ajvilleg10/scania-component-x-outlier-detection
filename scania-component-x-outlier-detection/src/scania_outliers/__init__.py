@@ -1,8 +1,5 @@
-"""SCANIA Component X temporal outlier detection package.
+"""Unsupervised multivariate temporal outlier detection for SCANIA Component X."""
 
-The internal package name keeps backwards compatibility with earlier prototypes,
-but the visible methodology and documentation refer to temporal multivariate outlier
-detection.
-"""
+__version__ = "5.0.0"
 
-__version__ = "3.0.0"
+from scania_outliers.pipelines.study import ScaniaStudy

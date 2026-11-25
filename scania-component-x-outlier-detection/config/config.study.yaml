@@ -1,0 +1,234 @@
+project:
+  name: scania-component-x-outlier-detection
+  package_name: scania_outliers
+  seed: 42
+  objective: outlier_detection_multivariate_time_series
+  version: 5.0.0
+environment:
+  platform: google_colab
+  use_drive: true
+  primary_execution: google_colab_gpu
+execution:
+  mode: full
+  max_vehicles_debug: null
+  debug_min_positive_vehicles: 2
+  save_intermediate_artifacts: true
+  development_only: true
+paths:
+  drive_root: /content/drive/MyDrive/TFM_SCANIA
+  raw_dir: /content/drive/MyDrive/TFM_SCANIA/data/raw
+  raw_dir_alternative: /content/drive/MyDrive/TFM_SCANIA/raw
+  processed_dir: /content/drive/MyDrive/TFM_SCANIA/data/processed_study
+  experiments_dir: /content/drive/MyDrive/TFM_SCANIA/experiments
+  silver_dir: /content/drive/MyDrive/TFM_SCANIA/data/silver
+dataset:
+  vehicle_col: vehicle_id
+  time_col: time_step
+  files:
+    train_operational: train_operational_readouts.csv
+    train_tte: train_tte.csv
+    train_specifications: train_specifications.csv
+    validation_operational: validation_operational_readouts.csv
+    validation_labels: validation_labels.csv
+    validation_specifications: validation_specifications.csv
+    test_operational: test_operational_readouts.csv
+    test_labels: test_labels.csv
+    test_specifications: test_specifications.csv
+  split_strategy:
+    type: official_dataset_splits
+    train: train
+    validation: validation
+    test: test
+    do_not_resplit: true
+    do_not_use_cross_validation: true
+    validation_internal: 40% early stopping / 30% synthetic selection / 30% threshold
+      calibration, vehicle-stratified
+  train_label_source: train_tte
+  validation_label_source: validation_labels
+  test_label_source: test_labels
+  binary_reference_target:
+    train_tte: in_study_repair 0=reference_normal, 1=repaired
+    validation_test: class_label 0=reference_negative_gt_48_time_steps, 1_4=positive_within_48_time_steps
+    interpretation: Referencia binaria para evaluar deteccion de outliers; no se interpreta
+      como etiqueta puntual intrinseca de anomalia.
+  label_column_candidates:
+  - class_label
+  - in_study_repair
+  - is_outlier
+  - outlier
+  - label
+  - target
+  - is_anomaly
+  - anomaly
+  - repair
+  - failure
+  kaggle:
+    dataset_slug: tapanbatla/scania-component-x-dataset-2025
+    copy_to_raw_dir_required: true
+spark:
+  app_name: ScaniaComponentXOutlierDetection
+  master: local[2]
+  shuffle_partitions: 4
+  driver_memory: 4g
+  arrow_enabled: false
+  debug_max_to_string_fields: 400
+  adaptive_enabled: true
+preprocessing:
+  id_col: vehicle_id
+  time_col: time_step
+  max_missing_ratio: 0.8
+  fill_strategy: median
+  fit_preprocessing_on: train
+  fit_scaler_on: train
+  use_specifications: false
+  drop_constant_columns: true
+  exclude_columns:
+  - vehicle_id
+  - time_step
+  - y_true
+  - class_label
+  - in_study_repair
+  scaling_method: scalar_robust
+  approximate_quantile_relative_error: 0.001
+  add_delta_time_feature: true
+  delta_time_feature_name: delta_time_step
+  approved_counter_columns: []
+  counter_representation: levels
+  approved_histogram_groups: {}
+  use_histogram_proportions: false
+windowing:
+  window_size: 30
+  stride: 5
+  output_format: parquet
+  use_pandas: false
+  parquet_partitions: 4
+  label_policy: vehicle_label
+  aggregation_level: vehicle
+  analyze_time_irregularity: true
+  min_windows_per_vehicle: 1
+modeling:
+  framework: pytorch
+  batch_size: 128
+  epochs: 100
+  learning_rate: 0.001
+  latent_dim: 64
+  hidden_dim: 128
+  dropout: 0.1
+  early_stopping_patience: 5
+  device: auto
+  models:
+  - lstm_autoencoder
+  - usad
+  - anomaly_transformer
+  validation_source: official_validation
+  early_stopping_source: official_validation
+  early_stopping_min_delta: 0.0
+  restore_best_weights: true
+  early_stopping_reference: negative_only
+  lstm_autoencoder:
+    epochs: 50
+    learning_rate: 0.001
+    hidden_dim: 128
+    latent_dim: 64
+    dropout: 0.1
+    rationale: Baseline recurrente de reconstruccion para comparar detectores especializados.
+  usad:
+    epochs: 30
+    learning_rate: 0.001
+    hidden_dim: 256
+    latent_dim: 64
+    dropout: 0.1
+    alpha: 0.5
+    rationale: Reconstruccion adversarial no supervisada especificamente propuesta
+      para anomalías multivariadas.
+  anomaly_transformer:
+    epochs: 20
+    learning_rate: 0.0001
+    d_model: 64
+    n_heads: 4
+    num_layers: 2
+    dim_feedforward: 128
+    dropout: 0.1
+    association_lambda: 3.0
+    rationale: Detector no supervisado basado en association discrepancy y anomaly-attention.
+outlier_detection:
+  score_type: model_native_unsupervised_anomaly_score
+  threshold_strategy: best_f1_on_validation
+  threshold_percentile: 95
+  score_column: outlier_score
+  prediction_column: is_outlier
+  normal_class_name: inlier
+  outlier_class_name: outlier
+  vehicle_aggregation:
+    primary_score: last_window_score
+    additional_scores:
+    - mean_score
+    - p95_score
+    - outlier_window_ratio
+    - median_score
+    - max_score
+    - p90_score
+    - p99_score
+  score_semantics:
+    lstm_autoencoder: mean reconstruction MSE per window
+    usad: weighted adversarial reconstruction error
+    anomaly_transformer: association-discrepancy-weighted reconstruction error
+evaluation:
+  primary_split: test
+  validation_split: validation
+  primary_level: vehicle
+  secondary_level: window_scores_descriptive
+  metrics:
+  - precision
+  - recall
+  - f1_score
+  - roc_auc
+  - average_precision
+  classify_windows_descriptively: false
+  study_design: unsupervised_outlier_detection_with_posthoc_external_reference
+professional_execution:
+  recommended_flow:
+  - validate
+  - eda
+  - smoke
+  - tune
+  - confirm
+  - freeze
+  - fit
+  - evaluate
+  - consolidate
+  - report
+  train_all_models_together: false
+  run_scoped_artifacts: true
+  working_windows_are_shared_cache: true
+  reason: Cada --run-name conserva modelos, metricas, predicciones, tablas, figuras,
+    logs y manifiestos sin mezclar experimentos.
+optimization:
+  cache_entries: 2
+  protocol: tpe_hyperband_synthetic_robust
+  validation_seed: 42
+  final_seeds:
+  - 42
+  - 123
+  - 2026
+  primary_score: last_window_score
+  require_feature_plan: true
+
+performance:
+  # Use Spark SQL for large scalar-score tables; small tables stay in NumPy.
+  spark_score_threshold_windows: 100000
+  score_spark_master: local[2]
+  score_spark_driver_memory: 2g
+  score_spark_shuffle_partitions: 4
+  # null = operating-system local temporary directory (not Google Drive).
+  local_scratch_dir: null
+
+study:
+  name: scania_final
+  budget:
+    trials: 24
+    tune_epochs: 30
+    confirm_epochs: 50
+    final_epochs: 100
+    bootstrap: 1000
+    smoke_epochs: 2

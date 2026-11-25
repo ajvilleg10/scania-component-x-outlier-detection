@@ -1,6 +1,6 @@
-"""Entry point for the automated SCANIA Component X outlier detection pipeline.
+"""Internal development preparation worker, launched by the study orchestrator.
 
-This file works both after `pip install -e .` and directly from the project root.
+Use `scania-outliers` for the public experimental interface.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ SRC_PATH = PROJECT_ROOT / "src"
 if str(SRC_PATH) not in sys.path:
     sys.path.insert(0, str(SRC_PATH))
 
-from scania_outliers.cli import main  # noqa: E402
+from scania_outliers.pipelines.development_worker import main  # noqa: E402
 
 
 if __name__ == "__main__":

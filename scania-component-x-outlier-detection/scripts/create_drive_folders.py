@@ -14,7 +14,7 @@ from scania_outliers.config import load_config
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Crea únicamente las carpetas compartidas necesarias en Google Drive.")
-    parser.add_argument("--config", default="config/config.colab.yaml")
+    parser.add_argument("--config", default="config/config.study.yaml")
     args = parser.parse_args()
     config = load_config(args.config)
     p = config.get("paths", {})

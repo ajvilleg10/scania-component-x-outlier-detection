@@ -1,6 +1,6 @@
 import numpy as np
 
-from scania_outliers.model_evaluation import binary_classification_metrics
+from scania_outliers.evaluation.metrics import binary_classification_metrics
 
 
 def test_binary_metrics_ignore_unlabeled_rows():
@@ -14,4 +14,4 @@ def test_binary_metrics_ignore_unlabeled_rows():
     assert metrics["precision"] == 1.0
     assert metrics["recall"] == 0.5
     assert metrics["f1_score"] > 0
-    assert metrics["pr_auc"] is not None
+    assert metrics["average_precision"] is not None

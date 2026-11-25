@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from scania_outliers.data_loader import ScaniaDataLoader
+from scania_outliers.data.ingestion import ScaniaDataLoader
 
 
 class DummySpark:

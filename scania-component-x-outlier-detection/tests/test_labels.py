@@ -1,6 +1,6 @@
 import pytest
 
-from scania_outliers.labels import DEFAULT_LABEL_CANDIDATES, to_binary_reference_label
+from scania_outliers.data.labels import DEFAULT_LABEL_CANDIDATES, to_binary_reference_label
 
 
 def test_class_label_is_first_candidate():

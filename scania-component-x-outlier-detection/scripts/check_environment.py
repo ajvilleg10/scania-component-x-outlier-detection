@@ -16,7 +16,7 @@ from scania_outliers.config import ensure_directories, load_config
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Valida entorno y rutas del proyecto SCANIA outliers.")
-    parser.add_argument("--config", default="config/config.colab.yaml")
+    parser.add_argument("--config", default="config/config.study.yaml")
     return parser.parse_args()
 
 

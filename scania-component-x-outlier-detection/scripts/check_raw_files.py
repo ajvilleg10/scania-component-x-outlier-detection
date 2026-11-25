@@ -15,7 +15,7 @@ from scania_outliers.config import get_dataset_files, load_config
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Valida que los CSV requeridos estén en Google Drive/data/raw.")
-    parser.add_argument("--config", default="config/config.colab.yaml", help="Archivo YAML de configuración.")
+    parser.add_argument("--config", default="config/config.study.yaml", help="Archivo YAML de configuración.")
     parser.add_argument(
         "--allow-alternative",
         action="store_true",
@@ -64,7 +64,7 @@ def main() -> None:
             "Faltan archivos obligatorios en data/raw:\n"
             f"{missing_text}\n\n"
             "Ejecute primero:\n"
-            "python scripts/download_kaggle_to_drive.py --config config/config.colab.yaml\n\n"
+            "python scripts/download_kaggle_to_drive.py --config config/config.study.yaml\n\n"
             f"Destino esperado: {raw_dir}"
         )
 

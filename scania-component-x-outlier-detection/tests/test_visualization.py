@@ -2,7 +2,7 @@ from pathlib import Path
 
 import numpy as np
 
-from scania_outliers.visualization import (
+from scania_outliers.reporting.visualization import (
     save_correlation_matrix,
     save_feature_boxplots,
     save_feature_distributions,

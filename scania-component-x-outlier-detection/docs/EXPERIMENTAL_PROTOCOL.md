@@ -1,0 +1,29 @@
+# Protocolo experimental
+
+**Fuente:** Kharazian et al. (2025), https://doi.org/10.1038/s41597-025-04802-6. Las etiquetas de proximidad al fallo no son etiquetas de anomalía por ventana.
+
+- Entrenar detectores con referencia sin reparación observada. Dividir validation por vehículo: early stopping 40%, selección sintética 30%, calibración 30%; usar negativos en los dos primeros.
+- Preservar todos los valores finitos salvo reglas de calidad. Imputar mediana, escalar mediante mediana/IQR train-only; fallbacks por canal. Sin winsorización ni recorte.
+- Diagnóstico de contadores/histogramas y cobertura en train/validation sin test; emitir YAML resuelto con reglas de admisibilidad fijas y metadatos.
+- Optuna TPE, Hyperband para ensayos neuronales, 24 intentos por modelo (30 épocas), hasta dos finalistas con tres semillas (50 épocas), congelación, entrenamiento final (100 épocas máximas), calibración F1 y test individual. Las semillas son 42, 123 y 2026.
+- Ventanas 5,10,20,30,40,50 sujetas a admisibilidad en desarrollo; stride 1,3,5,10 no superior a longitud; última ventana anclada a última lectura. Conservar original en representaciones combinadas con incrementos, tasas o proporciones admitidas.
+- Selección: media de ROC-AUC sintético para pico, shift y drift en magnitudes 1/3/5 escaladas; penalización 0.10 por pérdida de cobertura relativa a W5. Cohorte común negativa (hasta 512 vehículos). Correlation break se informa aparte y no participa en selección; proxy en espacio transformado no equivale a fallo físico ni garantiza coherencia de todas las derivadas.
+- Score principal `last_window_score`, fijado a priori por semántica de class_label. Alternativos: media, mediana, max, p90, p95, p99, últimas tres ventanas, media ponderada por recencia y tendencia. Isolation Forest usa medias/std de ventanas y puede ser insensible a permutaciones marginalmente conservadas.
+- AP primaria, ROC-AUC secundaria; umbral exacto F1 con calibración; bootstrap estratificado por vehículo, 1000 réplicas; comparación pareada sobre IDs comunes y cobertura individual/por clase. Reportar dispersión por semilla. Test histórico previamente visto: evaluación exploratoria controlada, no confirmación históricamente ciega.
+- Arquitecturas LSTM, USAD y Anomaly Transformer adaptado más IF. Gradient clipping neuronal; LSTM busca MSE/Huber como pérdida y conserva MSE de inferencia. No se introduce point adjustment.
+- Código y entradas fijadas mediante huellas; cada modelo/semilla se puede ejecutar de forma independiente. Reanudación de confirmación y fit neuronal por época; Optuna conserva ensayos, no reanuda optimizer de trials interrumpidos.
+
+Ver `GUIA_EJECUCION_COLAB.md` para comandos y `TFM_CAPITULOS_1_A_5.md` para texto académico. Resultados sobre SCANIA pendientes de ejecución.
+
+
+## Contrastes estadísticos preespecificados
+
+Las tres hipótesis de los capítulos académicos se implementan en `hypothesis_tests.py`. La especificación se registra en `frozen.json` antes de abrir test. Se usa alfa=0,05, 1000 réplicas, intervalos percentiles bilaterales del 95% no ajustados y valores p unilaterales aproximados mediante bootstrap centrado (corrección +1). Holm ajusta conjuntamente los diez contrastes elementales. La decisión se basa en dirección positiva y p ajustado <0,05; los intervalos no ajustados se muestran como información de magnitud e incertidumbre.
+
+- **H1:** controles independientes sobre hasta 512 vehículos test de referencia negativa por detector, elegidos determinísticamente entre los elegibles. Se usa una última ventana por vehículo y semilla de perturbaciones 271828, diferente de selección y calibración. Diferencia score perturbado menos original, promediada por vehículo sobre nueve combinaciones de pico, cambio de nivel y deriva en magnitudes escaladas 1/3/5 y sobre las tres semillas de entrenamiento. Bootstrap pareado por vehículo, conservando juntos los resultados de las semillas. La desalineación de canales es descriptiva, pues preserva marginales y el baseline clásico puede no detectarla. H1 se considera respaldada si los cuatro detectores presentan diferencia positiva significativa. Se trata de sensibilidad ante perturbaciones en el espacio transformado, no de detección de fallos reales. Los controles de calibración previos siguen siendo descriptivos, no se reutilizan para H1.
+- **H2:** dos contrastes de diferencia de AP (USAD menos LSTM; Anomaly Transformer menos LSTM). Bootstrap pareado estratificado por referencia binaria sobre la cohorte común de los cuatro detectores y tres semillas. Estadístico: media de las diferencias de AP calculadas por semilla, no AP de un ensemble. H2 se respalda si al menos una de las dos diferencias es positiva y significativa. Isolation Forest es referencia complementaria.
+- **H3:** Spearman con empates sobre `class_label` ordinal 0–4 y `last_window_score`, en la misma cohorte común. Estadístico: media de los coeficientes por semilla; bootstrap ordinario de vehículos. H3 se respalda si al menos uno de los cuatro detectores muestra asociación positiva significativa; se informan los cuatro resultados. Una asociación no demuestra causalidad ni identifica anomalías físicas. Si el estadístico es indefinido o hay demasiadas réplicas indefinidas, no se declara respaldo.
+
+La unidad estadística es el vehículo, no las ventanas solapadas ni las semillas. La inferencia es condicional a los ajustes congelados; no incorpora toda la incertidumbre de búsqueda de hiperparámetros. La partición test fue consultada antes de fijar este protocolo, por lo que no se describe como confirmación históricamente ciega. No cambiar parámetros tras observar estos contrastes.
+
+Salidas: `hypothesis_h1_controls.json` en cada detector/semilla, `hypothesis_tests.json`, `hypothesis_tests.csv`, `hypothesis_decisions.csv` y decisiones en `final_summary.json`. Los resultados sin respaldo se conservan y discuten sin reinterpretar las hipótesis.

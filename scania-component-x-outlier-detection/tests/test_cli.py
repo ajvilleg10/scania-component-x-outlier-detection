@@ -3,13 +3,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scania_outliers.cli import main
+from scania_outliers.pipelines.development_worker import main
 
 
 def _config(tmp_path: Path) -> dict:
     return {
         "project": {"name": "test"},
-        "execution": {"mode": "debug", "max_vehicles_debug": 25},
+        "execution": {"development_only": True, "mode": "debug", "max_vehicles_debug": 25},
         "paths": {
             "drive_root": str(tmp_path),
             "raw_dir": str(tmp_path / "raw"),

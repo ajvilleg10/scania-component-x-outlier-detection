@@ -11,7 +11,7 @@ from typing import Any
 import yaml
 
 from scania_outliers.config import ensure_directories
-from scania_outliers.spark_session import create_spark_session
+from scania_outliers.infrastructure.spark_session import create_spark_session
 
 
 @dataclass
