@@ -24,8 +24,19 @@ def prepare(base, p, root, detail=False):
     folder=Path(c['paths']['processed_dir']); marker=folder/'manifests'/'active_preparation.json'
     expected=preparation_fingerprint(c,run)
     splits=['train','validation']
-    if not marker.exists() or read(marker).get('fingerprint')!=expected or not all((folder/'windows'/s).exists() for s in splits):
+    def ready():
+        try:
+            return (read(marker).get('fingerprint')==expected
+                    and bool(read(folder/'metadata'/'preprocessing_metadata.json')['selected_feature_cols'])
+                    and all((folder/'windows'/s/'_SUCCESS').is_file() and any(p.stat().st_size>0 for p in (folder/'windows'/s).glob('*.parquet')) for s in splits))
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+    if not ready():
+        marker.unlink(missing_ok=True)
         subprocess.run([sys.executable,str(Path(__file__).resolve().parents[3]/'main.py'),'--config',str(path),'--stage','preprocess','--run-id',run],check=True)
+        if not ready(): raise RuntimeError('Preparation ended without complete Parquet artifacts')
+    else:
+        print(f'[CACHED] Preparation {key}: verified Parquet outputs.',flush=True)
     # Bounded persistent cache; never remove the candidate currently in use.
     marker.touch()
     limit=int(base.get('optimization',{}).get('cache_entries',2))

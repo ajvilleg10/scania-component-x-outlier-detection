@@ -62,8 +62,8 @@ def write_active_preparation(config: dict[str, Any], run_name: str, extra: dict[
     payload["fingerprint"] = preparation_fingerprint(config, run_name)
     if extra:
         payload.update(extra)
-    with path.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False, default=str)
+    from scania_outliers.infrastructure.artifact_repository import ArtifactRepository
+    ArtifactRepository(path.parent).write(path.name, payload)
     return path
 
 

@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import csv
+from scania_outliers.infrastructure.run_state import raw_source_identity
 from scania_outliers.config import load_config
 from scania_outliers.infrastructure.artifact_repository import ArtifactRepository
 
@@ -64,8 +66,8 @@ class ScaniaStudy:
         files = self.config.get('dataset', {}).get('files', {})
         roots = [Path(self.config['paths'][key]) for key in ('raw_dir','raw_dir_alternative') if self.config['paths'].get(key)]
         if files and all(any((root / filename).is_file() for root in roots) for filename in files.values()):
-            print('Raw files already present; no download required.')
-            return
+            print('[CACHED] Raw files already present; no download required.')
+            return 'cached'
         self._call('scripts/download_kaggle_to_drive.py', '--config', self.config_path)
 
     def _validate(self, **_):
@@ -73,9 +75,41 @@ class ScaniaStudy:
         self._call('scripts/check_raw_files.py', '--config', self.config_path, '--allow-alternative')
         self._call('scripts/run_development_diagnostics.py', '--config', self.config_path, '--study', self.name, '--validate-only')
 
+    def _eda_ready(self):
+        try:
+            from scania_outliers.config import load_config
+            diagnostic = self.repository.read('development_diagnostics.json')
+            resolved = load_config(self.resolved)
+            if resolved['optimization']['feature_plan_source_identity'] != raw_source_identity(self.config):
+                return False
+            for split in ('train', 'validation'):
+                folder = self.root/'02_eda'/split
+                for name in ('descriptive_statistics.csv','schema.csv','missing.csv','nonfinite.csv','classes.csv','trajectory_lengths.csv','gap_histogram_population.csv','dataset_summary.csv','sample_pearson.csv','sample_spearman.csv'):
+                    if not self._file_ready(folder/'tables'/name): return False
+                for name in ('missing.png','classes.png','trajectory_lengths.png','gaps.png','correlation.png','window_coverage.png','histograms_00.png','boxplots_00.png'):
+                    if not self._file_ready(folder/'figures'/name): return False
+                with (folder/'tables'/'descriptive_statistics.csv').open(newline='') as stream:
+                    count = sum(1 for _ in csv.DictReader(stream))
+                if not count: return False
+                for i in range((count+5)//6):
+                    if not all(self._file_ready(folder/'figures'/f'{kind}_{i:02}.png') for kind in ('histograms','boxplots')): return False
+            return bool(diagnostic['window_plan'] and diagnostic['feature_semantics'])
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    @staticmethod
+    def _file_ready(path):
+        return path.is_file() and path.stat().st_size > 0
+
     def _eda(self, **_):
-        if not self.resolved.exists() or not self.repository.exists('development_diagnostics.json'):
-            self._call('scripts/run_development_diagnostics.py', '--config', self.config_path, '--study', self.name)
+        if self._eda_ready():
+            print('[CACHED] EDA: verified existing tables and figures.', file=sys.stderr, flush=True)
+            return 'cached'
+        if self.repository.exists('study_identity.json') or self.repository.exists('frozen.json'):
+            raise RuntimeError('EDA artifacts incomplete in locked study; restore verified artifacts or use a new study. No retrospective changes allowed.')
+        self._call('scripts/run_development_diagnostics.py', '--config', self.config_path, '--study', self.name)
+        if not self._eda_ready():
+            raise RuntimeError('EDA process ended without required artifacts')
 
     def _prepare(self, **_):
         from scania_outliers.pipelines.technical import technical_parameters
@@ -91,8 +125,20 @@ class ScaniaStudy:
         return final_report(self.root)
 
     def _status(self, **_):
-        exists = self.repository.exists
-        return {'validated':exists('01_data_quality/validation.json'), 'eda':self.resolved.exists() and exists('development_diagnostics.json'), 'freeze':exists('frozen.json'), 'consolidate':exists('final_summary.json'), 'report':exists('08_final_report/report.html'), 'models':{m:{'smoke':(self.root.parent/(self.name+'_smoke')/'technical'/m/'42.json').exists(), 'tune':exists(f'{m}_best.json'), 'confirmed':exists(f'confirmation/{m}/summary.json'), 'fit_seeds':[s for s in SEEDS if exists(f'final/{m}/{s}/fit.json')], 'evaluated_seeds':[s for s in SEEDS if exists(f'final/{m}/{s}/individual_metrics.json')]} for m in MODELS}}
+        states = self._stage_states()
+        def succeeded(key): return states.get(key,{}).get('state') in ('complete','cached')
+        def exists(name): return self._file_ready(self.root/name)
+        return {'stage_states': states, 'validated':succeeded('validate') and exists('01_data_quality/validation.json'), 'eda':self._eda_ready(), 'freeze':exists('frozen.json'), 'consolidate':succeeded('consolidate') and exists('final_summary.json') and exists('08_final_report/report.html'), 'report':exists('08_final_report/report.html'), 'models':{m:{'smoke':(self.root.parent/(self.name+'_smoke')/'technical'/m/'42.json').exists(), 'tune':succeeded(f'tune_{m}') and exists(f'{m}_best.json'), 'confirmed':exists(f'confirmation/{m}/summary.json'), 'fit_seeds':[s for s in SEEDS if succeeded(f'fit_{m}_{s}') and all(exists(f'final/{m}/{s}/{n}') for n in ('fit.json','calibration_scores.json','model.joblib' if m=='isolation_forest' else 'model.pt'))], 'evaluated_seeds':[s for s in SEEDS if succeeded(f'evaluate_{m}_{s}') and all(exists(f'final/{m}/{s}/{n}') for n in ('individual_metrics.json','individual_roc.png','individual_pr.png','individual_confusion.png'))]} for m in MODELS}}
+
+    def _stage_states(self):
+        states = {}
+        for path in sorted((self.root/'stage_manifests').glob('*.json')):
+            try:
+                record = self.repository.read('stage_manifests/'+path.name)
+                states[path.stem] = {**record, 'state': 'unconfirmed_running' if record['state']=='running' else record['state']}
+            except (OSError, ValueError, KeyError):
+                states[path.stem] = {'state':'invalid_manifest'}
+        return states
 
     def _experiment(self, stage, model, seed, budget):
         from scania_outliers.modeling.optimization import protocol as p
@@ -109,9 +155,17 @@ class ScaniaStudy:
             config, study, phase = self.resolved, self.name, stage
         request = p.ProtocolRequest(config=str(config), study=study, phase=phase, model=model or 'all', seed=seed,
                                     **{('debug_epochs' if k=='smoke_epochs' else k):v for k,v in budget.items()})
+        if phase=='confirm':
+            previous=self._stage_states().get(f'tune_{model}',{})
+            if previous.get('state') in ('failed','interrupted','unconfirmed_running','invalid_manifest'):
+                raise RuntimeError('Tuning not confirmed complete; rerun tune before confirm')
         if phase!='consolidate' or not self.repository.exists('final_summary.json'):
             p.execute(request)
         if phase=='consolidate': self._report()
+        if phase=='evaluate':
+            d=self.root/'final'/model/str(seed)
+            if not all(self._file_ready(d/n) for n in ('individual_metrics.json','individual_roc.png','individual_pr.png','individual_confusion.png')):
+                raise RuntimeError('Evaluation incomplete: missing metrics or figures')
 
     def execute(self, stage, model=None, seed=None, **overrides):
         command = COMMANDS[stage]
@@ -127,14 +181,24 @@ class ScaniaStudy:
         marker = 'stage_manifests/'+'_'.join(str(x) for x in (stage,model,seed) if x is not None)+'.json'
         start = time.time()
         arguments = dict(stage=stage, model=model, seed=seed, config=str(self.config_path), study=self.name, **budget)
-        self.repository.write(marker, dict(state='running', started=start, arguments=arguments))
+        try:
+            previous = self.repository.read(marker).get('state')
+        except (OSError, ValueError):
+            previous = None
+        if previous in ('running','failed','interrupted'):
+            print(f'[RECOVERY] {stage}: previous state={previous}; checking recoverable artifacts.', file=sys.stderr, flush=True)
+        print(f'[RUNNING] {stage} model={model} seed={seed} study={self.name}', file=sys.stderr, flush=True)
+        self.repository.write(marker, dict(state='running', started=start, arguments=arguments, previous_state=previous))
         try:
             for dependency in command.dependencies: self.execute(dependency)
             result = getattr(self, command.handler)(stage=stage,model=model,seed=seed,budget=budget)
-            self.repository.write(marker, dict(state='complete',started=start,elapsed_seconds=time.time()-start,arguments=arguments))
+            state = 'cached' if isinstance(result,str) and result=='cached' else 'complete'
+            self.repository.write(marker, dict(state=state,started=start,elapsed_seconds=time.time()-start,arguments=arguments,previous_state=previous))
+            print(f'[{state.upper()}] {stage} ({time.time()-start:.1f}s) artifacts={self.root}', file=sys.stderr, flush=True)
             return result
         except BaseException as exc:
-            self.repository.write(marker, dict(state='failed',started=start,error=str(exc),arguments=arguments))
+            self.repository.write(marker, dict(state='interrupted' if isinstance(exc, KeyboardInterrupt) else 'failed',started=start,elapsed_seconds=time.time()-start,error=f'{type(exc).__name__}: {exc}',arguments=arguments,previous_state=previous))
+            print(f'[FAILED] {stage}: {type(exc).__name__}: {exc}', file=sys.stderr, flush=True)
             raise
 
     def ingest(self): return self.execute('ingest')

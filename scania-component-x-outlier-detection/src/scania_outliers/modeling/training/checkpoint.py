@@ -26,6 +26,7 @@ def restore(config,model,optimizers,train_loader,val_loader,history,best_state):
     for loader,key in [(train_loader,'train_epoch'),(val_loader,'val_epoch')]:
         if state.get(key) is not None: loader.dataset.epoch=state[key]
     next_epoch=config.epochs+1 if state['history']['early_stopping_triggered'] else state['epoch']+1
+    print(f'[RESUMED] Compatible checkpoint {path}; next epoch={next_epoch}',flush=True)
     return next_epoch,state['history'],state['best_val'],state['best_state'],state['patience'],state['elapsed']
 
 

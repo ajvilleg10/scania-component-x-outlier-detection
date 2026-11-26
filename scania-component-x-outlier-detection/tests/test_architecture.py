@@ -29,6 +29,7 @@ def test_native_cli_and_facade(tmp_path, capsys, monkeypatch):
             repo.write('development_diagnostics.json',{})
             repo.path('config.resolved.yaml').write_text(path.read_text())
     study=ScaniaStudy(path,runner=runner)
+    monkeypatch.setattr(ScaniaStudy,'_eda_ready',lambda self:self.resolved.exists() and self.repository.exists('development_diagnostics.json'))
     requests=[]
     monkeypatch.setattr(protocol,'execute',requests.append)
     study.tune('usad')

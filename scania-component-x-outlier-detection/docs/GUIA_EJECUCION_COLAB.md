@@ -237,3 +237,7 @@ study.status()
 ```
 
 Los cinco notebooks del repositorio permiten ejecutar el flujo y revisar artefactos. El notebook `00_setup_and_execution.ipynb` contiene los comandos directos, sin funciones auxiliares. Los demás notebooks solo consultan resultados.
+
+## Recuperación de fallos
+
+Consulte [RECUPERACION_EJECUCIONES.md](RECUPERACION_EJECUCIONES.md).

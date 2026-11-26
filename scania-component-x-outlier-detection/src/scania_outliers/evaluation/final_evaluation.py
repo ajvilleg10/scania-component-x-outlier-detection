@@ -20,9 +20,11 @@ from scania_outliers.evaluation import hypothesis_tests as ht
 def test_final(base,root,parts,bootstrap,models=MODELS,selected_seed=None,consolidate=False):
     f=frozen(base,root,parts); all_rows={}; summaries=[]
     if (root/'final_summary.json').exists(): raise RuntimeError('Final evaluation already completed. Do not use test for a new selection.')
+    from scania_outliers.modeling.training.final_fit import fit_ready
     for m in MODELS:
         for seed in f['seeds']:
             d=root/'final'/m/str(seed)
+            if not fit_ready(d,m): raise RuntimeError(f'Incomplete fit: {m}/{seed}')
             if read(d/'fit.json')['frozen_digest']!=digest(f): raise RuntimeError('All final models must be fit under frozen protocol')
     test_identity=raw_source_identity(config_for(base,{'window_size':30,'stride':5,'delta':True,'clip':'none'},False))
     identity_path=root/'test_identity.json'
@@ -34,14 +36,18 @@ def test_final(base,root,parts,bootstrap,models=MODELS,selected_seed=None,consol
             if selected_seed is not None and seed!=selected_seed: continue
             d=root/'final'/m/str(seed); fit=read(d/'fit.json'); metadata=fit['metadata']
             if all((d/name).exists() for name in ('test_vehicle_scores.json','test_preparation_manifest.json','hypothesis_h1_controls.json')):
-                if not (d/'individual_metrics.json').exists(): dump(d/'individual_metrics.json',evaluate_rows(read(d/'test_vehicle_scores.json'),fit['thresholds'][PRIMARY],bootstrap=bootstrap))
+                rows=read(d/'test_vehicle_scores.json')
+                dump(d/'individual_metrics.json',evaluate_rows(rows,fit['thresholds'][PRIMARY],bootstrap=bootstrap))
+                individual_plots(rows,fit,d,m)
+                print(f'[CACHED] {m}/{seed}: scores reused; individual metrics and plots verified by regeneration.',flush=True)
                 continue
             # Exactly reuse the train-fitted transformations saved with this checkpoint.
             mpath=d/'frozen_preprocessing.json'; dump(mpath,metadata)
             cpath=d/'frozen_test_config.yaml'; cpath.write_text(yaml.safe_dump(c,sort_keys=False))
             key=digest({k:metadata.get(k) for k in ('source_feature_cols','selected_feature_cols','imputation_values','scaling_values','window_size','stride','delta_time_feature','scaling_method','approved_counter_columns','counter_representation','histogram_groups_used')})
             test_dir=root/'test_cache'/key; marker=test_dir/'test_manifest.json'
-            if not marker.exists() or read(marker)['source_identity']!=raw_source_identity(c):
+            if not marker.exists() or not (test_dir/'test'/'_SUCCESS').is_file() or not any((test_dir/'test').glob('*.parquet')) or read(marker)['source_identity']!=raw_source_identity(c):
+                marker.unlink(missing_ok=True)
                 subprocess.run([sys.executable,str(Path(__file__).resolve().parents[3]/'scripts/prepare_frozen_test.py'),'--config',str(cpath),'--metadata',str(mpath),'--output',str(test_dir)],check=True)
             obj = DetectorFactory.create(m).load(d,p,c,metadata)
             score=scorer(m,obj,c['modeling']['device'])
@@ -54,9 +60,7 @@ def test_final(base,root,parts,bootstrap,models=MODELS,selected_seed=None,consol
             dump(d/'test_vehicle_scores.json',rows)
             dump(d/'test_preparation_manifest.json',read(marker))
             dump(d/'individual_metrics.json',evaluate_rows(rows,fit['thresholds'][PRIMARY],bootstrap=bootstrap))
-            from scania_outliers.reporting.visualization import save_roc_curve,save_precision_recall_curve,save_confusion_matrix_plot
-            rr=[r for r in rows if r['y_true'] in (0,1)];yy=[r['y_true'] for r in rr];ss=[r[PRIMARY] for r in rr]
-            save_roc_curve(yy,ss,d/'individual_roc.png',m);save_precision_recall_curve(yy,ss,d/'individual_pr.png',m);save_confusion_matrix_plot(yy,[int(x>fit['thresholds'][PRIMARY]) for x in ss],d/'individual_confusion.png',m)
+            individual_plots(rows,fit,d,m)
         # Keep only the current model test cache; scores and metadata persist.
         if (root/'test_cache').exists(): shutil.rmtree(root/'test_cache')
     if not consolidate:
@@ -94,3 +98,9 @@ def test_final(base,root,parts,bootstrap,models=MODELS,selected_seed=None,consol
     import pandas as pd
     pd.DataFrame(summaries).to_csv(root/'final_metrics_by_seed.csv',index=False)
     dump(root/'final_summary.json',{'paired_differences_vs_lstm':comparisons,'common_vehicles':len(common),'hypothesis_decisions':hypothesis['decisions'],'runs':summaries,'seed_summary':{m:{k:{'mean':float(np.mean(v)),'std':float(np.std(v,ddof=1))} for k in ('roc_auc','average_precision','f1_score') for v in [[r[k] for r in summaries if r['model']==m]]} for m in MODELS}})
+
+
+def individual_plots(rows,fit,d,m):
+    from scania_outliers.reporting.visualization import save_roc_curve,save_precision_recall_curve,save_confusion_matrix_plot
+    rr=[r for r in rows if r['y_true'] in (0,1)];yy=[r['y_true'] for r in rr];ss=[r[PRIMARY] for r in rr]
+    save_roc_curve(yy,ss,d/'individual_roc.png',m);save_precision_recall_curve(yy,ss,d/'individual_pr.png',m);save_confusion_matrix_plot(yy,[int(x>fit['thresholds'][PRIMARY]) for x in ss],d/'individual_confusion.png',m)

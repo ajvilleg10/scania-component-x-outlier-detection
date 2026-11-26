@@ -52,8 +52,12 @@ def run_tune(base,root,models,trials,epochs,parts):
         # Single-writer study: an interrupted RUNNING trial cannot resume its optimizer.
         for old in study.get_trials(deepcopy=False,states=(optuna.trial.TrialState.RUNNING,)):
             study.tell(old.number,state=optuna.trial.TrialState.FAIL)
-        completed_or_started=sum(t.state.name!='WAITING' for t in study.trials)
+        completed_or_started=sum(t.state.name in ('COMPLETE','PRUNED') for t in study.trials)
+        print(f'[OPTUNA] {model}: valid terminal trials={completed_or_started}; failed={sum(t.state.name=="FAIL" for t in study.trials)}; remaining={max(0,trials-completed_or_started)}',flush=True)
         study.optimize(objective,n_trials=max(0,trials-completed_or_started),gc_after_trial=True,callbacks=[lambda *_: torch.cuda.empty_cache() if torch.cuda.is_available() else None],catch=(ValueError,FloatingPointError,torch.cuda.OutOfMemoryError))
+        valid=sum(t.state.name in ('COMPLETE','PRUNED') for t in study.trials)
+        if valid<trials:
+            raise RuntimeError(f'Optuna incomplete: {valid}/{trials} valid terminal trials. Fix trial errors and rerun the same command; failed trials do not consume the budget.')
         dump(root/f'{model}_best.json',{'params':study.best_params,'value':study.best_value,'trial':study.best_trial.number,'completed_trials':sum(t.state.name=='COMPLETE' for t in study.trials),'budget':trials})
         study.trials_dataframe().to_csv(root/f'{model}_trials.csv',index=False)
         from scania_outliers.reporting.study_reports import optimization_report
@@ -65,6 +69,8 @@ def confirm(base,root,parts,models,epochs,selected_seed=None):
     common=read(root/'selection_cohort.json'); ref=read(root/'coverage_reference.json')['selection_vehicles_at_w5']
     for m in models:
         study=optuna.load_study(study_name=m,storage=f'sqlite:///{root / "optuna.sqlite3"}')
+        best_record=read(root/f'{m}_best.json')
+        if sum(t.state.name in ('COMPLETE','PRUNED') for t in study.trials)<best_record['budget'] or any(t.state.name=='RUNNING' for t in study.trials): raise RuntimeError('Incomplete tuning; rerun tune before confirm')
         completed=sorted((t for t in study.trials if t.state.name=='COMPLETE'),key=lambda t:(-t.value,t.number))
         top=[]; seen=set()
         for t in completed:
