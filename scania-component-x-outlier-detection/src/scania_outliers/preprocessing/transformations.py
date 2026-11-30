@@ -85,6 +85,15 @@ def constant_columns_fast(df: DataFrame, columns: list[str]) -> list[str]:
     return constant
 
 
+def bounded_approx_quantiles(df, columns, probabilities, relative_error, chunk_size=32):
+    """Bound concurrent Spark quantile summaries for wide representations."""
+    result = []
+    for start in range(0, len(columns), chunk_size):
+        group = columns[start:start + chunk_size]
+        result.extend(df.select(*group).approxQuantile(group, probabilities, float(relative_error)))
+    return result
+
+
 def fit_imputation_values(df: DataFrame, input_cols: list[str], strategy: str = "median", relative_error: float = 0.05) -> dict[str, float]:
     """Fit imputation values on train only without Spark ML Imputer.
 
@@ -96,7 +105,7 @@ def fit_imputation_values(df: DataFrame, input_cols: list[str], strategy: str = 
         return {}
     strategy = strategy.lower()
     if strategy == "median":
-        quantiles = df.select(*[_safe_numeric(c).alias(c) for c in input_cols]).approxQuantile(input_cols, [0.5], float(relative_error))
+        quantiles = bounded_approx_quantiles(df.select(*[_safe_numeric(c).alias(c) for c in input_cols]), input_cols, [0.5], relative_error)
         values = {}
         for c, qs in zip(input_cols, quantiles):
             values[c] = float(qs[0]) if qs else 0.0
@@ -133,7 +142,7 @@ def fit_robust_scaling_values(df, input_cols, fill_values, relative_error=0.001)
         return {}
     # Quantiles are estimated on the actual imputed training representation.
     filled = df.select(*[_safe_numeric(c, fill_values[c]).alias(c) for c in input_cols])
-    qs = filled.approxQuantile(input_cols, [.05, .25, .5, .75, .95], float(relative_error))
+    qs = bounded_approx_quantiles(filled, input_cols, [.05, .25, .5, .75, .95], relative_error)
     standard = fit_std_fallback(df, input_cols, fill_values)
     out = {}
     for c, q in zip(input_cols, qs):

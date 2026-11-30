@@ -16,6 +16,9 @@ from scania_outliers.features.semantics import add_histogram_proportions
 from scania_outliers.preprocessing.transformations import (add_delta_time_feature, add_counter_features, clean_trajectory_keys, apply_train_fitted_preprocessing, constant_columns_fast, get_numeric_columns)
 from scania_outliers.infrastructure.run_state import active_preparation_path, write_active_preparation
 from scania_outliers.features.windowing import SparkWindowBuilder
+from scania_outliers.preprocessing.transformations import PreprocessingMetadata
+from scania_outliers.infrastructure.parquet_io import parquet_ready, write_parquet_bounded
+from scania_outliers.infrastructure.identity import dump, read
 from scania_outliers.reporting.visualization import save_preprocessing_feature_summary, save_windows_by_split_plot
 
 
@@ -61,13 +64,13 @@ class PreprocessingWindowingStage(BaseStage):
         return None
 
     def _partitions(self) -> int:
-        return int(self.config.get("spark", {}).get("shuffle_partitions", 4))
+        return int(self.config.get("spark", {}).get("shuffle_partitions", 64))
 
     def _windows_dir(self, split: str) -> Path:
         return self.ctx.paths.processed_dir / "windows" / split
 
     def _persist(self, df, name: str):
-        cached = df.repartition(self._partitions(), self.vehicle_col).persist(StorageLevel.MEMORY_AND_DISK)
+        cached = df.repartition(self._partitions(), self.vehicle_col).persist(StorageLevel.DISK_ONLY)
         n_rows = cached.count()
         self.log.info("%s working rows: %s", name, n_rows)
         return cached
@@ -128,80 +131,115 @@ class PreprocessingWindowingStage(BaseStage):
         loader = self.loader()
         max_vehicles = self._max_vehicles()
 
-        from scania_outliers.data.silver import development_readouts
-        train_op = development_readouts(loader,self.config,"train")
-        validation_op = development_readouts(loader,self.config,"validation")
-        if train_op.select(self.vehicle_col).distinct().join(validation_op.select(self.vehicle_col).distinct(), self.vehicle_col, "inner").limit(1).count():
-            raise ValueError("Train and validation share vehicle IDs")
         active_preparation_path(self.config).unlink(missing_ok=True)
-        train_tte = loader.read_csv("train_tte")
-        validation_labels = loader.read_csv("validation_labels")
-
-        if max_vehicles is not None:
-            if self.config['execution'].get('technical_eligible_only'):
-                size=int(self.config['windowing']['window_size'])
-                train_tte=train_tte.join(train_op.groupBy(self.vehicle_col).count().where(F.col('count')>=size).select(self.vehicle_col),self.vehicle_col,'inner')
-                validation_labels=validation_labels.join(validation_op.groupBy(self.vehicle_col).count().where(F.col('count')>=size).select(self.vehicle_col),self.vehicle_col,'inner')
-            train_ids = self._debug_vehicle_ids(train_tte, max_vehicles, normal_only=True)
-            val_ids = self._debug_vehicle_ids(validation_labels, max_vehicles)
-            train_normal = train_op.join(train_ids, on=self.vehicle_col, how="inner")
-            validation_labeled = attach_vehicle_labels(validation_op.join(val_ids, on=self.vehicle_col, how="inner"), validation_labels, vehicle_col=self.vehicle_col)
-        else:
-            train_normal = filter_normal_training_vehicles(train_op, train_tte, vehicle_col=self.vehicle_col)
-            validation_labeled = attach_vehicle_labels(validation_op, validation_labels, vehicle_col=self.vehicle_col)
-
-        train_normal = self._persist(train_normal, "train")
-        validation_labeled = self._persist(validation_labeled, "validation")
-
-        pre_cfg = self.config.get("preprocessing", {})
-        delta_feature_name = None
-        if bool(pre_cfg.get("add_delta_time_feature", False)):
-            delta_feature_name = str(pre_cfg.get("delta_time_feature_name", "delta_time_step"))
-            train_normal = add_delta_time_feature(
-                train_normal,
-                vehicle_col=self.vehicle_col,
-                time_col=self.time_col,
-                output_col=delta_feature_name,
-            )
-            validation_labeled = add_delta_time_feature(
-                validation_labeled,
-                vehicle_col=self.vehicle_col,
-                time_col=self.time_col,
-                output_col=delta_feature_name,
-            )
-
+        feature_folder = Path(self.config['paths'].get('feature_cache_dir',
+                              str(self.ctx.paths.processed_dir / 'features')))
+        pre_cfg = self.config.get('preprocessing', {})
         counter_cols = pre_cfg.get('approved_counter_columns', [])
         representation = pre_cfg.get('counter_representation', 'levels')
-        train_normal = add_counter_features(train_normal, self.vehicle_col, self.time_col, counter_cols, representation)
-        validation_labeled = add_counter_features(validation_labeled, self.vehicle_col, self.time_col, counter_cols, representation)
         histogram_groups = pre_cfg.get('approved_histogram_groups', {}) if pre_cfg.get('use_histogram_proportions', False) else {}
-        train_normal = add_histogram_proportions(train_normal, histogram_groups)
-        validation_labeled = add_histogram_proportions(validation_labeled, histogram_groups)
-        feature_cols = get_numeric_columns(train_normal, exclude=pre_cfg.get("exclude_columns", []))
-        missing_report = DataQualityAnalyzer(train_normal).missing_report()
-        constant_cols = constant_columns_fast(train_normal, feature_cols) if pre_cfg.get("drop_constant_columns", True) else []
+        marker = feature_folder / 'complete.json'
+        metadata = None
+        # Detailed final reports must be generated in their own run scope.
+        detail = self.config.get('reporting', {}).get('preprocessing_detail', False)
+        if self.config['paths'].get('feature_cache_dir') and not detail:
+            try:
+                if all(parquet_ready(feature_folder / split) for split in ('train', 'validation')):
+                    metadata = PreprocessingMetadata(**read(marker))
+                    if not metadata.selected_feature_cols:
+                        metadata = None
+            except (OSError, ValueError, TypeError, KeyError):
+                metadata = None
+        if metadata is None:
+            marker.unlink(missing_ok=True)
+            from scania_outliers.data.silver import development_readouts
+            train_op = development_readouts(loader,self.config,"train")
+            validation_op = development_readouts(loader,self.config,"validation")
+            if train_op.select(self.vehicle_col).distinct().join(validation_op.select(self.vehicle_col).distinct(), self.vehicle_col, "inner").limit(1).count():
+                raise ValueError("Train and validation share vehicle IDs")
+            train_tte = loader.read_csv("train_tte")
+            validation_labels = loader.read_csv("validation_labels")
 
-        train_proc, val_proc, scaled_cols, metadata = apply_train_fitted_preprocessing(
-            train_df=train_normal,
-            validation_df=validation_labeled,
-            feature_cols=feature_cols,
-            missing_report=missing_report,
-            constant_cols=constant_cols,
-            max_missing_ratio=float(pre_cfg.get("max_missing_ratio", 0.8)),
-            vehicle_col=self.vehicle_col,
-            time_col=self.time_col,
-            label_col=self.label_col,
-            fill_strategy=str(pre_cfg.get("fill_strategy", "median")),
-            approximate_quantile_relative_error=float(pre_cfg.get("approximate_quantile_relative_error", 0.05)),
-            delta_time_feature=delta_feature_name,
-            scaling_method=pre_cfg.get("scaling_method", "scalar_robust"),
-        )
+            if max_vehicles is not None:
+                if self.config['execution'].get('technical_eligible_only'):
+                    size=int(self.config['windowing']['window_size'])
+                    train_tte=train_tte.join(train_op.groupBy(self.vehicle_col).count().where(F.col('count')>=size).select(self.vehicle_col),self.vehicle_col,'inner')
+                    validation_labels=validation_labels.join(validation_op.groupBy(self.vehicle_col).count().where(F.col('count')>=size).select(self.vehicle_col),self.vehicle_col,'inner')
+                train_ids = self._debug_vehicle_ids(train_tte, max_vehicles, normal_only=True)
+                val_ids = self._debug_vehicle_ids(validation_labels, max_vehicles)
+                train_normal = train_op.join(train_ids, on=self.vehicle_col, how="inner")
+                validation_labeled = attach_vehicle_labels(validation_op.join(val_ids, on=self.vehicle_col, how="inner"), validation_labels, vehicle_col=self.vehicle_col)
+            else:
+                train_normal = filter_normal_training_vehicles(train_op, train_tte, vehicle_col=self.vehicle_col)
+                validation_labeled = attach_vehicle_labels(validation_op, validation_labels, vehicle_col=self.vehicle_col)
 
-        if self.config.get("reporting", {}).get("preprocessing_detail", False):
-            from scania_outliers.eda.report import preprocessing_report
-            preprocessing_report(train_normal,train_proc,metadata.source_feature_cols,scaled_cols,self.vehicle_col,self.time_col,self.ctx.artifact_path("figures","preprocessing","before_after"))
-        train_normal.unpersist()
-        validation_labeled.unpersist()
+
+
+            pre_cfg = self.config.get("preprocessing", {})
+            delta_feature_name = None
+            if bool(pre_cfg.get("add_delta_time_feature", False)):
+                delta_feature_name = str(pre_cfg.get("delta_time_feature_name", "delta_time_step"))
+                train_normal = add_delta_time_feature(
+                    train_normal,
+                    vehicle_col=self.vehicle_col,
+                    time_col=self.time_col,
+                    output_col=delta_feature_name,
+                )
+                validation_labeled = add_delta_time_feature(
+                    validation_labeled,
+                    vehicle_col=self.vehicle_col,
+                    time_col=self.time_col,
+                    output_col=delta_feature_name,
+                )
+
+            counter_cols = pre_cfg.get('approved_counter_columns', [])
+            representation = pre_cfg.get('counter_representation', 'levels')
+            train_normal = add_counter_features(train_normal, self.vehicle_col, self.time_col, counter_cols, representation)
+            validation_labeled = add_counter_features(validation_labeled, self.vehicle_col, self.time_col, counter_cols, representation)
+            histogram_groups = pre_cfg.get('approved_histogram_groups', {}) if pre_cfg.get('use_histogram_proportions', False) else {}
+            train_normal = add_histogram_proportions(train_normal, histogram_groups)
+            validation_labeled = add_histogram_proportions(validation_labeled, histogram_groups)
+            # Materialize engineered features once, not raw readouts with repeated
+            # expensive lag/histogram expressions for every statistical action.
+            train_normal = self._persist(train_normal, "train")
+            validation_labeled = self._persist(validation_labeled, "validation")
+            self.log.info("Fitting development-only preprocessing parameters")
+            feature_cols = get_numeric_columns(train_normal, exclude=pre_cfg.get("exclude_columns", []))
+            missing_report = DataQualityAnalyzer(train_normal).missing_report()
+            constant_cols = constant_columns_fast(train_normal, feature_cols) if pre_cfg.get("drop_constant_columns", True) else []
+
+            train_proc, val_proc, scaled_cols, metadata = apply_train_fitted_preprocessing(
+                train_df=train_normal,
+                validation_df=validation_labeled,
+                feature_cols=feature_cols,
+                missing_report=missing_report,
+                constant_cols=constant_cols,
+                max_missing_ratio=float(pre_cfg.get("max_missing_ratio", 0.8)),
+                vehicle_col=self.vehicle_col,
+                time_col=self.time_col,
+                label_col=self.label_col,
+                fill_strategy=str(pre_cfg.get("fill_strategy", "median")),
+                approximate_quantile_relative_error=float(pre_cfg.get("approximate_quantile_relative_error", 0.05)),
+                delta_time_feature=delta_feature_name,
+                scaling_method=pre_cfg.get("scaling_method", "scalar_robust"),
+            )
+
+            if self.config.get("reporting", {}).get("preprocessing_detail", False):
+                from scania_outliers.eda.report import preprocessing_report
+                preprocessing_report(train_normal,train_proc,metadata.source_feature_cols,scaled_cols,self.vehicle_col,self.time_col,self.ctx.artifact_path("figures","preprocessing","before_after"))
+
+            for name, frame in (("train", train_proc), ("validation", val_proc)):
+                self.log.info("Materializing %s transformed features", name)
+                write_parquet_bounded(frame, feature_folder / name, block_mb=32)
+            dump(feature_folder / "complete.json", metadata.to_dict())
+            train_normal.unpersist(blocking=True)
+            validation_labeled.unpersist(blocking=True)
+        else:
+            self.log.info("[CACHED] Train-fitted features: %s", feature_folder)
+        scaled_cols = metadata.selected_feature_cols
+        spark = loader.spark
+        train_proc = spark.read.parquet(str(feature_folder / 'train'))
+        val_proc = spark.read.parquet(str(feature_folder / 'validation'))
 
         feature_rows = [
             {"source_feature": src, "scaled_feature": dst}
@@ -245,9 +283,10 @@ class PreprocessingWindowingStage(BaseStage):
 
         for split, df in split_dfs.items():
             self.log.info("Building %s windows with Spark", split)
-            windows_df = builder.build(df, scaled_cols, max_vehicles=None, label_col=self.label_col)
+            windows_df = builder.build(df, scaled_cols, max_vehicles=None, label_col=self.label_col, partitions=partitions)
             output_dir = self._windows_dir(split)
             meta = builder.write_parquet(windows_df, output_dir, partitions=partitions)
+            self.log.info("%s windows: %s across %s vehicles", split, meta.n_windows, meta.n_vehicles)
             window_paths[f"{split}_windows"] = str(output_dir)
             split_metadata[split] = meta.to_dict()
 

@@ -35,7 +35,9 @@ def main():
         df=add_histogram_proportions(df,meta.get("histogram_groups_used",{}))
         transformed,cols=apply_scalar_preprocessing(df,meta['source_feature_cols'],meta['imputation_values'],meta['scaling_values'],vehicle_col=v,time_col=t)
         if cols!=meta['selected_feature_cols']: raise ValueError('Frozen feature order mismatch')
-        builder=SparkWindowBuilder(v,t,meta['window_size'],meta['stride']); report=builder.write_parquet(builder.build(transformed,cols,label_col='y_true'),out/'test',cfg['windowing'].get('parquet_partitions',4))
+        builder=SparkWindowBuilder(v,t,meta['window_size'],meta['stride']); report=builder.write_parquet(builder.build(transformed,cols,label_col='y_true',partitions=cfg['windowing'].get('parquet_partitions',64)),out/'test',cfg['windowing'].get('parquet_partitions',64))
         (out/'test_manifest.json').write_text(json.dumps({'windowing':report.to_dict(),'source_identity':raw_source_identity(cfg),'temporal_gaps':time_step_gap_report(op,v,t),'trajectory_lengths':trajectory_length_report(op,v)},indent=2,default=str))
-    finally: spark.stop()
+    finally:
+        try: spark.stop()
+        except Exception: pass  # Preserve original failure if JVM terminated.
 if __name__=='__main__': main()

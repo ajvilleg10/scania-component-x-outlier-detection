@@ -4,6 +4,29 @@ import numpy as np
 import torch
 from scania_outliers.modeling.datasets import _get_pyarrow_dataset
 
+def arrow_windows(array):
+    """Convert rectangular nested Arrow lists without per-value Python objects."""
+    if len(array) == 0:
+        return np.empty((0, 0, 0), dtype=np.float32)
+    if array.null_count:
+        raise ValueError('Null window')
+    lengths = array.value_lengths().to_numpy(zero_copy_only=False)
+    steps = int(lengths[0])
+    if steps < 1 or not np.all(lengths == steps):
+        raise ValueError('Nonrectangular windows')
+    inner = array.flatten()
+    if inner.null_count:
+        raise ValueError('Null observation')
+    widths = inner.value_lengths().to_numpy(zero_copy_only=False)
+    features = int(widths[0])
+    if features < 1 or not np.all(widths == features):
+        raise ValueError('Nonrectangular features')
+    values = inner.flatten()
+    if values.null_count:
+        raise ValueError('Null feature')
+    return np.array(values.to_numpy(zero_copy_only=False), dtype=np.float32, copy=True).reshape(len(array), steps, features)
+
+
 class Stream(torch.utils.data.IterableDataset):
     def __init__(self,path,batch,ids=None,seed=42,shuffle=False):
         import pyarrow.dataset as ds
@@ -19,8 +42,8 @@ class Stream(torch.utils.data.IterableDataset):
         data=_get_pyarrow_dataset(self.path); fragments=sorted(data.get_fragments(filter=self.filter),key=lambda f:f.path)
         if self.shuffle: rng.shuffle(fragments)
         for fragment in fragments:
-            for b in fragment.to_batches(columns=['X'],filter=self.filter,batch_size=self.batch):
-                x=np.asarray(b.column('X').to_pylist(),dtype=np.float32)
+            for b in fragment.to_batches(columns=['X'],filter=self.filter,batch_size=self.batch,batch_readahead=2,fragment_readahead=1):
+                x=arrow_windows(b.column('X'))
                 if not len(x): continue
                 if self.shuffle: rng.shuffle(x)
                 if not np.isfinite(x).all(): raise ValueError('Nonfinite window')

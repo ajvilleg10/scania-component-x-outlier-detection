@@ -14,8 +14,8 @@ class SparkSessionFactory:
     def create(
         app_name: str = "ScaniaComponentXOutlierDetection",
         master: str = "local[2]",
-        shuffle_partitions: int = 4,
-        driver_memory: str = "4g",
+        shuffle_partitions: int = 64,
+        driver_memory: str = "6g",
         arrow_enabled: bool = False,
         max_to_string_fields: int = 400,
         adaptive_enabled: bool = True,
@@ -39,6 +39,11 @@ class SparkSessionFactory:
             .config("spark.sql.execution.arrow.pyspark.fallback.enabled", "true")
             .config("spark.sql.adaptive.enabled", str(adaptive_enabled).lower())
             .config("spark.sql.adaptive.coalescePartitions.enabled", str(adaptive_enabled).lower())
+            .config("spark.sql.adaptive.advisoryPartitionSizeInBytes", "32m")
+            .config("spark.sql.adaptive.coalescePartitions.parallelismFirst", "false")
+            .config("spark.local.dir", "/tmp/scania_spark")
+            .config("spark.sql.parquet.columnarReaderBatchSize", "1024")
+            .config("spark.sql.inMemoryColumnarStorage.batchSize", "2048")
             .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
             .config("spark.ui.showConsoleProgress", "false")
             .getOrCreate()
@@ -53,8 +58,8 @@ def create_spark_session(config: dict | None = None):
     return SparkSessionFactory.create(
         app_name=cfg.get("app_name", "ScaniaComponentXOutlierDetection"),
         master=cfg.get("master", "local[2]"),
-        shuffle_partitions=int(cfg.get("shuffle_partitions", 4)),
-        driver_memory=cfg.get("driver_memory", "4g"),
+        shuffle_partitions=int(cfg.get("shuffle_partitions", 64)),
+        driver_memory=cfg.get("driver_memory", "6g"),
         arrow_enabled=bool(cfg.get("arrow_enabled", False)),
         max_to_string_fields=int(cfg.get("debug_max_to_string_fields", 400)),
         adaptive_enabled=bool(cfg.get("adaptive_enabled", True)),

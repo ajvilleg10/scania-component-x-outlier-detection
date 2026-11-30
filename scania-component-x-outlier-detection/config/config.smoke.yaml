@@ -3,7 +3,7 @@ project:
   package_name: scania_outliers
   seed: 42
   objective: outlier_detection_multivariate_time_series
-  version: 5.0.0
+  version: 5.1.0
 environment:
   platform: google_colab
   use_drive: true
@@ -68,8 +68,8 @@ dataset:
 spark:
   app_name: ScaniaComponentXOutlierDetection
   master: local[2]
-  shuffle_partitions: 4
-  driver_memory: 4g
+  shuffle_partitions: 64
+  driver_memory: 6g
   arrow_enabled: false
   debug_max_to_string_fields: 400
   adaptive_enabled: true
@@ -101,7 +101,7 @@ windowing:
   stride: 5
   output_format: parquet
   use_pandas: false
-  parquet_partitions: 4
+  parquet_partitions: 64
   label_policy: vehicle_label
   aggregation_level: vehicle
   analyze_time_irregularity: true

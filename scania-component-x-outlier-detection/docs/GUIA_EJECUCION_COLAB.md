@@ -1,5 +1,7 @@
 # SCANIA Component X — Guía de ejecución en Google Colab
 
+**Versión 5.1.0:** consulte primero [optimización de memoria e instalación directa](OPTIMIZACION_MEMORIA_COLAB.md).
+
 El punto de entrada público es `scania-outliers`, instalado por el propio paquete. No es necesario definir una función `run`, utilizar `subprocess` en Colab ni construir argumentos manualmente. La API Python `ScaniaStudy` es opcional. Se recomienda la CLI porque cada comando ejecuta un proceso independiente y libera sus recursos al terminar.
 
 ## 1. Preparación
@@ -51,7 +53,7 @@ assert (project/'pyproject.toml').is_file(), 'Revisa la estructura del repositor
 !python -m pytest -o addopts= -q -rs
 ```
 
-La suite completa incluye integración sintética CSV → Spark → Parquet → modelos y preparación congelada de test, además de pruebas de agregación Spark/NumPy. Las cuatro pruebas de Spark/Arrow que no pudieron ejecutarse localmente deben pasar en Colab. Si alguna falla o se omite, detén el flujo antes de entrenar. Si necesitas aislar las pruebas:
+La suite completa incluye integración sintética CSV → Spark → Parquet → modelos y preparación congelada de test, además de pruebas de agregación Spark/NumPy. Las pruebas de Spark/Arrow que no pudieron ejecutarse localmente deben pasar en Colab. Si alguna falla o se omite, detén el flujo antes de entrenar. Si necesitas aislar las pruebas:
 
 ```python
 !python -m pytest tests/test_pipeline_integration.py tests/test_spark_performance.py tests/test_robust_preprocessing.py -o addopts= -q -rs
@@ -61,7 +63,7 @@ Si el ejecutable no aparece en PATH tras la instalación, usa el equivalente `py
 
 ## 2. Configuración centralizada
 
-El archivo `config/config.study.yaml` define el nombre de estudio `scania_final`, rutas de Drive, recursos de Spark, hiperparámetros y presupuesto de ejecución. No hace falta pasar `--config` ni `--study` en cada comando si utilizas esos valores. Un nombre de estudio diferente se indica mediante `--study NOMBRE` **en todos** los comandos relacionados, o editando el YAML antes del EDA.
+El archivo `config/config.study.yaml` define el nombre de estudio `scania_final_optimized`, rutas de Drive, recursos de Spark, hiperparámetros y presupuesto de ejecución. No hace falta pasar `--config` ni `--study` en cada comando si utilizas esos valores. Un nombre de estudio diferente se indica mediante `--study NOMBRE` **en todos** los comandos relacionados, o editando el YAML antes del EDA.
 
 | Presupuesto | Valor predeterminado |
 |---|---:|
@@ -211,12 +213,12 @@ En cualquier momento:
 !scania-outliers status
 ```
 
-Los resultados se guardan en `/content/drive/MyDrive/TFM_SCANIA/experiments/optimized/scania_final`. El informe está en `08_final_report/report.html`, junto con tablas y figuras. Consulta las métricas pequeñas sin cargar las series originales a Pandas:
+Los resultados se guardan en `/content/drive/MyDrive/TFM_SCANIA/experiments/optimized/scania_final_optimized`. El informe está en `08_final_report/report.html`, junto con tablas y figuras. Consulta las métricas pequeñas sin cargar las series originales a Pandas:
 
 ```python
 import pandas as pd
 from pathlib import Path
-ROOT = Path('/content/drive/MyDrive/TFM_SCANIA/experiments/optimized/scania_final')
+ROOT = Path('/content/drive/MyDrive/TFM_SCANIA/experiments/optimized/scania_final_optimized')
 display(pd.read_csv(ROOT/'final_metrics_by_seed.csv'))
 display(pd.read_csv(ROOT/'hypothesis_decisions.csv'))
 ```

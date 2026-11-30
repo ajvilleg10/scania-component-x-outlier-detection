@@ -7,7 +7,6 @@ from typing import Literal
 try:
     from pyspark.sql import DataFrame
     from pyspark.sql import functions as F
-    from pyspark.storagelevel import StorageLevel
 except Exception:  # pragma: no cover
     DataFrame = object  # type: ignore
 
@@ -63,7 +62,7 @@ class SparkWindowBuilder:
         vehicles = df.select(self.vehicle_col).distinct().limit(int(max_vehicles))
         return df.join(vehicles, on=self.vehicle_col, how="inner")
 
-    def build(self, df: DataFrame, feature_cols: list[str], max_vehicles: int | None = None, label_col: str | None = None) -> DataFrame:
+    def build(self, df: DataFrame, feature_cols: list[str], max_vehicles: int | None = None, label_col: str | None = None, partitions: int | None = None) -> DataFrame:
         if not feature_cols:
             raise ValueError("feature_cols cannot be empty when building Spark windows")
 
@@ -80,6 +79,8 @@ class SparkWindowBuilder:
             selected.append(F.col(label_col).cast("int").alias("row_label"))
 
         work = work.select(*selected)
+        if partitions is not None:
+            work = work.repartition(int(partitions), self.vehicle_col)
 
         if use_label:
             seq_item = F.struct(
@@ -137,44 +138,32 @@ class SparkWindowBuilder:
             "y_true",
         )
 
-    def write_parquet(self, windows_df: DataFrame, output_path: str | Path, partitions: int = 4) -> SparkWindowMetadata:
-        """Persist windows to Parquet with minimal recomputation.
-
-        The previous version counted, counted distinct vehicles, inspected one row
-        and then wrote the same expensive window plan again. In Colab this can be
-        very slow. This version persists the window dataframe before those actions,
-        so Spark does not rebuild the collect_list/explode window plan repeatedly.
-        """
+    def write_parquet(self, windows_df: DataFrame, output_path: str | Path, partitions: int = 64) -> SparkWindowMetadata:
+        """Stream window output once; never cache or shuffle expanded tensors."""
+        from scania_outliers.infrastructure.parquet_io import write_parquet_bounded
         output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-
-        cached = windows_df.persist(StorageLevel.MEMORY_AND_DISK)
+        spark = windows_df.sparkSession
+        # The upstream groupBy already partitions by vehicle. Disable AQE
+        # coalescing here: small inputs can expand into very large windows.
+        # Do not repartition X after explode (that shuffles overlapping tensors).
+        coalesce_key = "spark.sql.adaptive.coalescePartitions.enabled"
+        previous = spark.conf.get(coalesce_key)
         try:
-            first = cached.select("X").head()
-            n_features = 0
-            if first is not None and first["X"]:
-                n_features = len(first["X"][0])
-
-            # Repartition only at write time. Counts use the cached dataframe.
-            (
-                cached
-                .repartition(int(partitions), "vehicle_id")
-                .write
-                .mode("overwrite")
-                .parquet(str(output_path))
-            )
-
-            # Metadata is collected after the write from the cached dataframe.
-            n_windows = cached.count()
-            n_vehicles = cached.select("vehicle_id").distinct().count()
+            spark.conf.set(coalesce_key, "false")
+            write_parquet_bounded(windows_df, output_path, block_mb=16)
         finally:
-            cached.unpersist()
-
+            try:
+                spark.conf.set(coalesce_key, previous)
+            except Exception:
+                # Preserve the original exception if the JVM has terminated.
+                pass
+        written = spark.read.parquet(str(output_path))
+        counts = written.agg(F.count("*").alias("n_windows"),
+                             F.countDistinct("vehicle_id").alias("n_vehicles")).first()
+        first = written.select(F.size(F.element_at("X", 1)).alias("n_features")).head()
         return SparkWindowMetadata(
-            n_windows=n_windows,
-            n_vehicles=n_vehicles,
-            window_size=self.window_size,
-            stride=self.stride,
-            n_features=n_features,
+            n_windows=int(counts["n_windows"]), n_vehicles=int(counts["n_vehicles"]),
+            window_size=self.window_size, stride=self.stride,
+            n_features=int(first["n_features"]) if first is not None else 0,
             output_path=str(output_path),
         )

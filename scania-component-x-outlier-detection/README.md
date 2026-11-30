@@ -1,3 +1,7 @@
+# Actualización 5.1.0
+
+Consulte [la guía de optimización de memoria e instalación directa](docs/OPTIMIZACION_MEMORIA_COLAB.md).
+
 # SCANIA Component X — Detección de outliers
 
 Proyecto reproducible de Big Data y Ciencia de Datos con PySpark, Parquet, PyTorch, scikit-learn y Optuna. Incluye EDA distribuido, preparación sin recorte, cuatro detectores y tres contrastes estadísticos por vehículo.
