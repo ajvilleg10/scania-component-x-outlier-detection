@@ -39,9 +39,12 @@ def test_native_cli_and_facade(tmp_path, capsys, monkeypatch):
     assert study.repository.read('stage_manifests/confirm_usad_123.json')['state']=='complete'
     assert main(['status','--config',str(path)])==0
     assert json.loads(capsys.readouterr().out)['eda']
-    assert len(COMMANDS)==13
+    assert len(COMMANDS)==14
     with pytest.raises(SystemExit): main(['fit','--config',str(path)])
-    with pytest.raises(ValueError): study.execute('freeze',model='usad')
+    study.execute('freeze',model='usad')
+    assert requests[-1].phase=='freeze' and requests[-1].model=='usad'
+    study.migrate()
+    assert requests[-1].phase=='migrate'
 
 
 def test_repository_atomic_and_confined(tmp_path):

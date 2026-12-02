@@ -17,7 +17,7 @@ def synthetic_objective(score,X,seed=811,metadata=None,paired=None):
     def evaluate(name,altered_sensor,primary=True):
         perturb=X.copy(); perturb[:,:,sensor_idx]=altered_sensor
         altered=score(perturb)
-        if not np.isfinite(clean).all() or not np.isfinite(altered).all(): raise ValueError("Nonfinite positive control scores")
+        if not np.isfinite(clean).all() or not np.isfinite(altered).all(): raise FloatingPointError("Nonfinite positive control scores")
         if paired is not None: paired[name]=(altered-clean).tolist()
         y=np.r_[np.zeros(len(clean)),np.ones(len(clean))]; ss=np.r_[clean,altered]
         result[name]={'auc':float(roc_auc_score(y,ss)), 'ap':float(average_precision_score(y,ss)), 'paired_increase':float(np.mean(altered>clean)), 'changed_fraction':float(np.mean(np.any(perturb!=X,axis=(1,2)))), 'selection_component':primary}

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Dict, Optional
 
 import torch
+from scania_outliers.modeling.training.numerics import safe_clip_gradients, NumericalTrialError
 from torch import nn
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
@@ -68,10 +69,13 @@ class BaseNeuralTrainer(ABC):
             self.config,self.model,optimizers,train_loader,val_loader,history,best_state)
         for epoch in range(first,self.config.epochs+1):
             self.model.train()
-            history['train_loss'].append(self.train_epoch(train_loader,epoch,optimizers,history))
+            train_loss=self.train_epoch(train_loader,epoch,optimizers,history)
+            if not math.isfinite(train_loss): raise NumericalTrialError('Nonfinite epoch loss')
+            if any(not torch.isfinite(param).all().item() for param in self.model.parameters()): raise NumericalTrialError('Nonfinite model parameters')
+            history['train_loss'].append(train_loss)
             if val_loader is not None:
                 val_loss = self.evaluate_loss(val_loader)
-                if not math.isfinite(val_loss): raise ValueError('Nonfinite validation loss')
+                if not math.isfinite(val_loss): raise NumericalTrialError('Nonfinite validation loss')
                 if self.config.epoch_callback is not None:
                     self.config.epoch_callback(epoch,val_loss)
                 history['val_loss'].append(val_loss)
@@ -116,9 +120,9 @@ class AutoencoderTrainer(BaseNeuralTrainer):
             optimizer.zero_grad()
             reconstructed = self.model(x)
             loss = criterion(reconstructed, target)
-            if not torch.isfinite(loss): raise ValueError("Nonfinite training loss")
+            if not torch.isfinite(loss): raise NumericalTrialError("Nonfinite training loss")
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(self.model.parameters(), 5.0, error_if_nonfinite=True)
+            safe_clip_gradients(self.model.parameters(), 5.0, recover_overflow=False)
             optimizer.step()
             history["optimizer_steps"] += 1
 

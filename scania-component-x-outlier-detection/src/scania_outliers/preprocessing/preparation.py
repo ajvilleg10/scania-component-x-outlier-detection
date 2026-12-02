@@ -1,8 +1,10 @@
 """Configuration-aware preparation and bounded Gold cache."""
-import copy, shutil, subprocess, sys
+import copy, shutil, sys
 from pathlib import Path
 import yaml
-from scania_outliers.infrastructure.identity import digest, code_identity, read
+from scania_outliers.infrastructure.identity import digest, read
+from scania_outliers.infrastructure.migration import LEGACY_CODE as PREPARATION_CODE
+from scania_outliers.infrastructure.worker_process import run_preparation_worker
 from scania_outliers.infrastructure.run_state import preparation_fingerprint, raw_source_identity
 from scania_outliers.infrastructure.parquet_io import parquet_ready, local_window_mirror
 
@@ -19,11 +21,11 @@ def config_for(base, p, development=True):
 
 
 def prepare(base, p, root, detail=False):
-    c=config_for(base,p,True); c.setdefault('reporting',{})['preprocessing_detail']=detail; key=digest({'pre':c['preprocessing'],'window':c['windowing'],'mode':c['execution'],'dataset':c['dataset'],'spark':c['spark'],'raw':raw_source_identity(c),'code':code_identity(),'detail':detail})
+    c=config_for(base,p,True); c.setdefault('reporting',{})['preprocessing_detail']=detail; key=digest({'pre':c['preprocessing'],'window':c['windowing'],'mode':c['execution'],'dataset':c['dataset'],'spark':c['spark'],'raw':raw_source_identity(c),'code':PREPARATION_CODE,'detail':detail})
     # Window length affects debug vehicle eligibility, but not full-study features.
     feature_key=digest({'pre':c['preprocessing'],'mode':c['execution'],
                         'dataset':c['dataset'],'spark':c['spark'],'raw':raw_source_identity(c),
-                        'seed':c['project']['seed'],'code':code_identity(),'detail':detail,
+                        'seed':c['project']['seed'],'code':PREPARATION_CODE,'detail':detail,
                         'debug_window':c['windowing']['window_size'] if c['execution'].get('mode')=='debug' else None})
     c['paths']['feature_cache_dir']=str(root/'feature_cache'/feature_key)
     run='prep_'+key; c['paths']['processed_dir']=str(root/'cache'/key); c['paths']['experiments_dir']=str(root/'preparation_runs')
@@ -42,7 +44,7 @@ def prepare(base, p, root, detail=False):
         marker.unlink(missing_ok=True)
         from scania_outliers.infrastructure.parquet_io import clear_local_window_mirror
         clear_local_window_mirror(folder/'windows')
-        subprocess.run([sys.executable,str(Path(__file__).resolve().parents[3]/'main.py'),'--config',str(path),'--stage','preprocess','--run-id',run],check=True)
+        run_preparation_worker([sys.executable,str(Path(__file__).resolve().parents[3]/'main.py'),'--config',str(path),'--stage','preprocess','--run-id',run])
         if not ready(): raise RuntimeError('Preparation ended without complete Parquet artifacts')
     else:
         print(f'[CACHED] Preparation {key}: verified Parquet outputs.',flush=True)

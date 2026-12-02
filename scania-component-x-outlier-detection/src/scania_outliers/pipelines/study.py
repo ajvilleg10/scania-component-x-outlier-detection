@@ -31,6 +31,7 @@ COMMANDS = {
     'tune': StageCommand('_experiment', True, dependencies=('eda',)),
     'confirm': StageCommand('_experiment', True, True, ('eda',)),
     'freeze': StageCommand('_experiment', dependencies=('eda',)),
+    'migrate': StageCommand('_experiment', dependencies=('eda',)),
     'fit': StageCommand('_experiment', True, True, ('eda',)),
     'evaluate': StageCommand('_experiment', True, True, ('eda',)),
     'consolidate': StageCommand('_experiment', dependencies=('eda',)),
@@ -128,7 +129,7 @@ class ScaniaStudy:
         states = self._stage_states()
         def succeeded(key): return states.get(key,{}).get('state') in ('complete','cached')
         def exists(name): return self._file_ready(self.root/name)
-        return {'stage_states': states, 'validated':succeeded('validate') and exists('01_data_quality/validation.json'), 'eda':self._eda_ready(), 'freeze':exists('frozen.json'), 'consolidate':succeeded('consolidate') and exists('final_summary.json') and exists('08_final_report/report.html'), 'report':exists('08_final_report/report.html'), 'models':{m:{'smoke':(self.root.parent/(self.name+'_smoke')/'technical'/m/'42.json').exists(), 'tune':succeeded(f'tune_{m}') and exists(f'{m}_best.json'), 'confirmed':exists(f'confirmation/{m}/summary.json'), 'fit_seeds':[s for s in SEEDS if succeeded(f'fit_{m}_{s}') and all(exists(f'final/{m}/{s}/{n}') for n in ('fit.json','calibration_scores.json','model.joblib' if m=='isolation_forest' else 'model.pt'))], 'evaluated_seeds':[s for s in SEEDS if succeeded(f'evaluate_{m}_{s}') and all(exists(f'final/{m}/{s}/{n}') for n in ('individual_metrics.json','individual_roc.png','individual_pr.png','individual_confusion.png'))]} for m in MODELS}}
+        return {'stage_states': states, 'validated':succeeded('validate') and exists('01_data_quality/validation.json'), 'eda':self._eda_ready(), 'freeze':exists('frozen.json'), 'consolidate':succeeded('consolidate') and exists('final_summary.json') and exists('08_final_report/report.html'), 'report':exists('08_final_report/report.html'), 'models':{m:{'smoke':(self.root.parent/(self.name+'_smoke')/'technical'/m/'42.json').exists(), 'tune':succeeded(f'tune_{m}') and exists(f'{m}_best.json'), 'confirmed':exists(f'confirmation/{m}/summary.json'), 'frozen':exists(f'frozen_models/{m}.json'), 'fit_seeds':[s for s in SEEDS if succeeded(f'fit_{m}_{s}') and all(exists(f'final/{m}/{s}/{n}') for n in ('fit.json','calibration_scores.json','model.joblib' if m=='isolation_forest' else 'model.pt'))], 'evaluated_seeds':[s for s in SEEDS if succeeded(f'evaluate_{m}_{s}') and all(exists(f'final/{m}/{s}/{n}') for n in ('individual_metrics.json','individual_roc.png','individual_pr.png','individual_confusion.png'))]} for m in MODELS}}
 
     def _stage_states(self):
         states = {}
@@ -170,7 +171,7 @@ class ScaniaStudy:
     def execute(self, stage, model=None, seed=None, **overrides):
         command = COMMANDS[stage]
         if command.model_required and model not in MODELS: raise ValueError('Select one --model')
-        if not command.model_required and model is not None: raise ValueError('Global stage does not accept a model')
+        if not command.model_required and model is not None and stage!='freeze': raise ValueError('Global stage does not accept a model')
         if stage in ('confirm','fit','evaluate') and seed is None: raise ValueError('Select one --seed per process')
         if seed is not None and (not command.seed_allowed or seed not in SEEDS): raise ValueError('Invalid seed for stage')
         if set(overrides)-set(BUDGET_OPTIONS.get(stage, ())): raise ValueError('Budget option does not apply to this stage')
@@ -208,7 +209,8 @@ class ScaniaStudy:
     def smoke(self, model, seed=42, **kw): return self.execute('smoke',model,seed,**kw)
     def tune(self, model, **kw): return self.execute('tune',model,**kw)
     def confirm(self, model, seed, **kw): return self.execute('confirm',model,seed,**kw)
-    def freeze(self, **kw): return self.execute('freeze',**kw)
+    def freeze(self, model=None, **kw): return self.execute('freeze',model,**kw)
+    def migrate(self): return self.execute('migrate')
     def fit(self, model, seed, **kw): return self.execute('fit',model,seed,**kw)
     def evaluate(self, model, seed, **kw): return self.execute('evaluate',model,seed,**kw)
     def consolidate(self, **kw): return self.execute('consolidate',**kw)

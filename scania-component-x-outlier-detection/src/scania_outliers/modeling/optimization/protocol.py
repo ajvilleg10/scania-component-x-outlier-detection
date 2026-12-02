@@ -34,7 +34,7 @@ class ProtocolRequest:
 
 
 def execute(a: ProtocolRequest):
-    if a.phase not in ('technical','tune','confirm','freeze','fit','evaluate','consolidate'):
+    if a.phase not in ('technical','tune','confirm','freeze','fit','evaluate','consolidate','migrate'):
         raise ValueError('Invalid experimental phase')
     if a.model not in (*MODELS,'all') or (a.seed is not None and a.seed not in SEEDS):
         raise ValueError('Invalid model or seed')
@@ -53,22 +53,25 @@ def execute(a: ProtocolRequest):
     if a.phase=='consolidate' and a.bootstrap!=ht.specification()['bootstrap_replicates']: raise ValueError('Final protocol requires 1000 bootstrap replicates')
     parts=partition(labels(base,'validation')); models=MODELS if a.model=='all' else (a.model,)
     if a.seed is not None and a.phase not in ('fit','evaluate','confirm','technical'): raise ValueError('--seed supported in fit, evaluate, confirm and technical')
-    if a.phase in ('freeze','consolidate') and (a.model!='all' or a.seed is not None): raise ValueError('Freeze and consolidate are global phases')
+    if a.phase in ('migrate','consolidate') and (a.model!='all' or a.seed is not None): raise ValueError('Migrate and consolidate are global phases')
     if a.phase in ('technical','tune','confirm','fit','evaluate') and a.model=='all': raise ValueError('Choose one --model per process for Colab safety')
-    if a.phase=='technical':
+    if a.phase=='migrate':
+        from scania_outliers.infrastructure.migration import migrate
+        migrate(base,root,parts)
+    elif a.phase=='technical':
         if base['execution'].get('mode')!='debug': raise ValueError('Technical phase requires debug config')
         technical(base,root,models[0],a.debug_epochs,a.seed or 42)
     elif a.phase=='tune':
-        if (root/'frozen.json').exists(): raise RuntimeError('Study frozen')
+        if (root/'frozen.json').exists() or (root/'frozen_models'/f'{models[0]}.json').exists(): raise RuntimeError('Model frozen')
         identity={'base':digest(base),'parts':digest(parts),'tune_epochs':a.tune_epochs,'code':code_identity(),'sources':raw_source_identity(config_for(base,{'window_size':30,'stride':5,'delta':True,'clip':'none'}))}; path=root/'study_identity.json'
-        if path.exists() and read(path)!=identity: raise RuntimeError('Study settings changed; use new study')
+        if path.exists() and read(path)!=identity: raise RuntimeError('Study settings changed; run migrate for verified v5.1.0 study or use new study')
         dump(path,identity); dump(root/'environment.json',environment_record()); dump(root/'validation_partitions.json',parts); run_tune(base,root,models,a.trials,a.tune_epochs,parts)
     elif a.phase=='confirm':
-        if (root/'frozen.json').exists(): raise RuntimeError('Study frozen')
+        if (root/'frozen.json').exists() or (root/'frozen_models'/f'{models[0]}.json').exists(): raise RuntimeError('Model frozen')
         identity=read(root/'study_identity.json')
         if identity['base']!=digest(base) or identity['parts']!=digest(parts) or identity['code']!=code_identity() or identity['sources']!=raw_source_identity(config_for(base,{'window_size':30,'stride':5,'delta':True,'clip':'none'})): raise RuntimeError('Study identity changed')
         confirm(base,root,parts,models,a.confirm_epochs,a.seed)
-    elif a.phase=='freeze': freeze(base,root,parts,a.final_epochs)
+    elif a.phase=='freeze': freeze(base,root,parts,a.final_epochs,None if a.model=='all' else a.model)
     elif a.phase=='fit': train_final(base,root,parts,models,a.seed)
     else:
         if base['execution'].get('mode')!='full': raise RuntimeError('Final evaluation is restricted to full mode')

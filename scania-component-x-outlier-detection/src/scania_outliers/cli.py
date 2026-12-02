@@ -12,7 +12,7 @@ def main(argv=None):
         sub=subs.add_parser(stage)
         sub.add_argument('--config',default='config/config.study.yaml')
         sub.add_argument('--study')
-        if command.model_required: sub.add_argument('--model',choices=MODELS,required=True)
+        if command.model_required or stage=='freeze': sub.add_argument('--model',choices=MODELS,required=command.model_required)
         if command.seed_allowed: sub.add_argument('--seed',type=int,choices=SEEDS,required=stage in ('confirm','fit','evaluate'))
         for key in BUDGET_OPTIONS.get(stage, ()): sub.add_argument('--'+key.replace('_','-'),type=int,default=None)
     a=vars(parser.parse_args(argv)); stage=a.pop('stage'); config=a.pop('config'); name=a.pop('study')

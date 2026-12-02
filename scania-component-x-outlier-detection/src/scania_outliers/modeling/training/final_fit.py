@@ -1,7 +1,7 @@
 """Final model fit and threshold calibration before opening test."""
 import numpy as np
 from scania_outliers.infrastructure.identity import read, dump, digest, environment_record
-from scania_outliers.modeling.optimization.frozen_plan import frozen
+from scania_outliers.modeling.optimization.frozen_plan import model_frozen
 from scania_outliers.modeling.optimization.settings import AGG
 from scania_outliers.preprocessing.preparation import prepare
 from scania_outliers.modeling.detector_service import fit_detector, scorer
@@ -12,8 +12,8 @@ from scania_outliers.evaluation.threshold import best_f1_threshold
 from scania_outliers.evaluation.synthetic_proxy import synthetic_objective
 
 def train_final(base,root,parts,models,selected_seed=None):
-    f=frozen(base,root,parts)
     for m in models:
+        f=model_frozen(base,root,parts,m)
         p=f['models'][m]['params']; selected=[s for s in f['seeds'] if selected_seed is None or s==selected_seed]
         if all(fit_ready(root/'final'/m/str(s),m) for s in selected):
             if any(read(root/'final'/m/str(s)/'fit.json')['frozen_digest']!=digest(f) for s in selected):raise RuntimeError('Stale fitted model')

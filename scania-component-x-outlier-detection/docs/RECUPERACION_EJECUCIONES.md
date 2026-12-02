@@ -18,7 +18,7 @@ EDA comprueba los principales CSV y PNG y todos los grupos de histogramas y boxp
 
 ## Compatibilidad con estudios existentes
 
-El protocolo conserva el control estricto de identidad del código. Si ya se inició tune o se congeló el estudio con el paquete anterior, no se modifican ni migran silenciosamente sus identidades/checkpoints. Use un nombre nuevo para ejecutar este código, conservando intactos los resultados antiguos. Si solo se llegó a EDA/preparación y no existe study_identity.json ni frozen.json, es posible repetir el comando bajo el mismo nombre. No borre los manifiestos ni edite los hashes manualmente. Después de abrir test no se permite reentrenar modelos faltantes retrospectivamente.
+El protocolo conserva el control estricto de identidad. Para el caso exacto de 5.1.0 sin freeze ni test, use la migración explícita descrita en ACTUALIZACION_5_1_1.md. Si se rechaza, no edite hashes ni borre artefactos. Después de abrir test no se permite reentrenar modelos faltantes retrospectivamente.
 
 ```python
 !scania-outliers status --study scania_recovery

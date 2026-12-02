@@ -1,6 +1,6 @@
-# Actualización 5.1.0
+# Actualización 5.1.1 — estabilidad y continuidad experimental
 
-Consulte [la guía de optimización de memoria e instalación directa](docs/OPTIMIZACION_MEMORIA_COLAB.md).
+**Si ya ejecutó LSTM con 5.1.0, no cree otro estudio.** Consulte [la guía de actualización y migración](docs/ACTUALIZACION_5_1_1.md) antes de continuar. Se mantienen las [optimizaciones de memoria de 5.1.0](docs/OPTIMIZACION_MEMORIA_COLAB.md).
 
 # SCANIA Component X — Detección de outliers
 

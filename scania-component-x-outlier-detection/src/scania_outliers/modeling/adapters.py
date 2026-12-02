@@ -46,14 +46,16 @@ class Stream(torch.utils.data.IterableDataset):
                 x=arrow_windows(b.column('X'))
                 if not len(x): continue
                 if self.shuffle: rng.shuffle(x)
-                if not np.isfinite(x).all(): raise ValueError('Nonfinite window')
+                if not np.isfinite(x).all(): raise FloatingPointError('Nonfinite window')
                 t=torch.from_numpy(x); yield t,t
 
 def loader(path,batch,ids=None,seed=42,shuffle=False):
     return torch.utils.data.DataLoader(Stream(path,batch,ids,seed,shuffle),batch_size=None)
 
 def compact(x):
-    return np.concatenate([x.mean(1),x.std(1)],axis=1)
+    result=np.concatenate([x.mean(1),x.std(1)],axis=1)
+    if not np.isfinite(result).all(): raise FloatingPointError("Nonfinite Isolation Forest features")
+    return result
 
 
 def eligible_ids(path):

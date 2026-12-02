@@ -1,6 +1,6 @@
 # SCANIA Component X — Guía de ejecución en Google Colab
 
-**Versión 5.1.0:** consulte primero [optimización de memoria e instalación directa](OPTIMIZACION_MEMORIA_COLAB.md).
+**Versión 5.1.1:** si ya existe un estudio de 5.1.0, consulte primero [actualización y migración](ACTUALIZACION_5_1_1.md).
 
 El punto de entrada público es `scania-outliers`, instalado por el propio paquete. No es necesario definir una función `run`, utilizar `subprocess` en Colab ni construir argumentos manualmente. La API Python `ScaniaStudy` es opcional. Se recomienda la CLI porque cada comando ejecuta un proceso independiente y libera sus recursos al terminar.
 
@@ -126,7 +126,7 @@ Si no puedes ejecutar 24 trials en una sesión, usa presupuestos acumulativos (n
 !scania-outliers tune --model $MODEL --trials 6
 ```
 
-En sesiones posteriores usa `--trials 12`, `--trials 18` y finalmente `--trials 24`. No repitas el comando completo si ya completaste el presupuesto. Mantén 30 épocas de tuning. Los intentos fallidos o interrumpidos consumen parte del presupuesto; se registran en SQLite y no se reanuda exactamente el optimizador interno de un trial interrumpido. Ejecuta un modelo por proceso y termina los cuatro estudios de tuning antes de congelar.
+En sesiones posteriores usa `--trials 12`, `--trials 18` y finalmente `--trials 24`. No repitas el comando completo si ya completaste el presupuesto. Mantén 30 épocas de tuning. Los intentos fallidos o interrumpidos no consumen el presupuesto válido; se registran en SQLite y no se reanuda exactamente el optimizador interno de un trial interrumpido. Ejecuta un modelo por proceso y termina los cuatro estudios de tuning antes de congelar.
 
 ## 6. Confirmación por modelo y semilla
 
@@ -146,9 +146,9 @@ Para cada modelo ejecuta las tres semillas, una celda y un proceso por combinaci
 
 Las tres semillas no son observaciones independientes para el bootstrap. Son repeticiones del procedimiento experimental.
 
-## 7. Congelar el protocolo (una vez, global)
+## 7. Congelación individual y global
 
-Solo después de completar el presupuesto previsto y las confirmaciones de los cuatro detectores:
+Después de confirmar las tres semillas de un detector, puede ejecutar `!scania-outliers freeze --model=$MODEL` y sus tres `fit` sin esperar a los demás. Para el freeze global, complete las confirmaciones de los cuatro detectores:
 
 ```python
 !scania-outliers status
@@ -177,7 +177,7 @@ Repite para los cuatro detectores (12 ajustes). Los modelos neuronales usan earl
 
 ## 9. Evaluación sobre test
 
-Solo después de terminar los 12 ajustes definitivos, ejecuta las 12 inferencias en procesos independientes:
+Solo después del freeze global y de terminar los 12 ajustes definitivos, ejecuta las 12 inferencias en procesos independientes:
 
 ```python
 !scania-outliers evaluate --model $MODEL --seed 42

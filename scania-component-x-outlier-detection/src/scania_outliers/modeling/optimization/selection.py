@@ -4,10 +4,40 @@ import numpy as np
 import torch
 from scania_outliers.modeling.optimization.settings import WINDOWS, SEEDS
 from scania_outliers.infrastructure.identity import dump, read, digest
+from scania_outliers.infrastructure.worker_process import PreparationMemoryError
 from scania_outliers.preprocessing.preparation import prepare
 from scania_outliers.modeling.adapters import eligible_ids, last_windows
 from scania_outliers.modeling.detector_service import suggest, fit_detector, scorer
 from scania_outliers.evaluation.synthetic_proxy import synthetic_objective
+
+def optimize_remaining(study, objective, budget, max_failures=24, max_consecutive=5):
+    """Complete the valid budget; do not hide infrastructure/programming errors."""
+    import optuna
+    def valid(): return sum(t.state.name in ('COMPLETE','PRUNED') for t in study.trials)
+    failures=consecutive=0
+    def guarded(trial):
+        try:
+            return objective(trial)
+        except (FloatingPointError,torch.cuda.OutOfMemoryError,PreparationMemoryError) as exc:
+            trial.set_user_attr('failure_reason',f'{type(exc).__name__}: {exc}')
+            raise
+    while valid()<budget:
+        terminal=[]
+        def record(_study,trial):
+            terminal.append(trial)
+            if torch.cuda.is_available(): torch.cuda.empty_cache()
+        study.optimize(guarded,n_trials=1,gc_after_trial=True,callbacks=[record],
+                       catch=(FloatingPointError,torch.cuda.OutOfMemoryError,PreparationMemoryError))
+        last=terminal[0]
+        if last.state==optuna.trial.TrialState.FAIL:
+            failures+=1; consecutive+=1
+            print(f'[RETRY] Numerical/resource failure; valid={valid()}/{budget}; failures={failures}',flush=True)
+            if failures>=max_failures or consecutive>=max_consecutive:
+                raise RuntimeError('Too many failed trials; inspect diagnostics and rerun after fixing cause')
+        else: consecutive=0
+    if not any(t.state.name=='COMPLETE' for t in study.trials):
+        raise RuntimeError('No completed trial; cannot select a configuration')
+
 
 def run_tune(base,root,models,trials,epochs,parts):
     import optuna
@@ -54,7 +84,7 @@ def run_tune(base,root,models,trials,epochs,parts):
             study.tell(old.number,state=optuna.trial.TrialState.FAIL)
         completed_or_started=sum(t.state.name in ('COMPLETE','PRUNED') for t in study.trials)
         print(f'[OPTUNA] {model}: valid terminal trials={completed_or_started}; failed={sum(t.state.name=="FAIL" for t in study.trials)}; remaining={max(0,trials-completed_or_started)}',flush=True)
-        study.optimize(objective,n_trials=max(0,trials-completed_or_started),gc_after_trial=True,callbacks=[lambda *_: torch.cuda.empty_cache() if torch.cuda.is_available() else None],catch=(ValueError,FloatingPointError,torch.cuda.OutOfMemoryError))
+        optimize_remaining(study,objective,trials)
         valid=sum(t.state.name in ('COMPLETE','PRUNED') for t in study.trials)
         if valid<trials:
             raise RuntimeError(f'Optuna incomplete: {valid}/{trials} valid terminal trials. Fix trial errors and rerun the same command; failed trials do not consume the budget.')
@@ -78,29 +108,51 @@ def confirm(base,root,parts,models,epochs,selected_seed=None):
             if k not in seen: top.append(t); seen.add(k)
             if len(top)==2: break
         if not top: raise RuntimeError('No completed trial: '+m)
-        results=[]
+        results=[]; rejected=[]; pending=False
         for t in top:
-            p=t.params;c,w,meta=prepare(base,p,root); metadata=read(meta);X,ids=last_windows(w/'validation',common)
-            if ids!=sorted(common): raise ValueError('Confirmation cohort mismatch')
-            coverage=len(eligible_ids(w/'validation')&set(parts['selection']))/ref; runs=[]
+            p=t.params; runs=[]; missing=[]
+            folder=root/'confirmation'/m
             for seed in SEEDS:
-                path=root/'confirmation'/m/f'trial_{t.number}_seed_{seed}.json'
+                path=folder/f'trial_{t.number}_seed_{seed}.json'
+                failure=path.with_suffix('.failure.json')
+                if failure.exists():
+                    record=read(failure)
+                    if record['epochs']!=epochs or record['params']!=p: raise RuntimeError('Confirmation budget changed; use new study')
+                    rejected.append(record); break
                 if path.exists():
                     record=read(path)
-                    if record['epochs']!=epochs or record['params']!=p: raise RuntimeError('Confirmation budget changed; use new study')
-                elif selected_seed is not None and seed!=selected_seed:
-                    continue
-                else:
-                    obj,hist=fit_detector(m,p,c,w,parts,seed,epochs,checkpoint_path=path.with_suffix('.pt'))
-                    auc,detail=synthetic_objective(scorer(m,obj,c['modeling']['device']),X,metadata=metadata)
+                    if record['epochs']!=epochs or record['params']!=p or record['trial']!=t.number or record['seed']!=seed or not np.isfinite(record['objective']):
+                        raise RuntimeError('Invalid or incompatible confirmation record')
+                    runs.append(record)
+                elif selected_seed is None or seed==selected_seed:
+                    missing.append((seed,path))
+            if rejected and rejected[-1]['trial']==t.number: continue
+            if missing:
+                c,w,meta=prepare(base,p,root); metadata=read(meta); X,ids=last_windows(w/'validation',common)
+                if ids!=sorted(common): raise ValueError('Confirmation cohort mismatch')
+                coverage=len(eligible_ids(w/'validation')&set(parts['selection']))/ref
+                for seed,path in missing:
+                    try:
+                        obj,hist=fit_detector(m,p,c,w,parts,seed,epochs,checkpoint_path=path.with_suffix('.pt'))
+                        auc,detail=synthetic_objective(scorer(m,obj,c['modeling']['device']),X,metadata=metadata)
+                    except FloatingPointError as exc:
+                        # A finalist must succeed on all three seeds. Retain the failed seed
+                        # and all previously completed records; do not tune on test or replace it.
+                        record={'trial':t.number,'seed':seed,'params':p,'epochs':epochs,'error':str(exc),'status':'numerical_failure'}
+                        dump(path.with_suffix('.failure.json'),record)
+                        rejected.append(record)
+                        print(f'[REJECTED] {m} finalist {t.number}, seed {seed}: {exc}',flush=True)
+                        break
                     record={'trial':t.number,'seed':seed,'params':p,'epochs':epochs,'synthetic_auc':auc,'relative_coverage':coverage,'objective':auc-.10*(1-coverage),'history':hist,'synthetic':detail}
-                    dump(path,record)
-                    path.with_suffix('.pt').unlink(missing_ok=True)
-                runs.append(record)
-            if len(runs)!=len(SEEDS): continue
+                    dump(path,record); path.with_suffix('.pt').unlink(missing_ok=True); runs.append(record)
+            if rejected and rejected[-1]['trial']==t.number: continue
+            if len(runs)!=len(SEEDS): pending=True; continue
+            runs.sort(key=lambda r:SEEDS.index(r['seed']))
             results.append({'trial':t.number,'params':p,'value':float(np.mean([r['objective'] for r in runs])),'std':float(np.std([r['objective'] for r in runs],ddof=1)),'seeds':list(SEEDS),'epochs':epochs,'runs':runs})
-        if len(results)!=len(top):
-            print(f'Confirmation partial for {m}; run remaining seeds before freeze')
-            continue
+        if pending:
+            print(f'Confirmation partial for {m}; run remaining seeds before freeze'); continue
+        if not results: raise RuntimeError(f'All finalists numerically invalid for {m}; no valid winner. Review development-only diagnostics before starting a revised study.')
         winner=max(results,key=lambda r:(r['value'],-r['std'],-r['trial']))
-        dump(root/'confirmation'/m/'summary.json',{'candidates':results,'winner':winner,'study_trial_count':len(study.trials),'complete_trials':len(completed)})
+        summary={'candidates':results,'winner':winner,'study_trial_count':len(study.trials),'complete_trials':len(completed)}
+        if rejected: summary['rejected_candidates']=rejected
+        dump(root/'confirmation'/m/'summary.json',summary)

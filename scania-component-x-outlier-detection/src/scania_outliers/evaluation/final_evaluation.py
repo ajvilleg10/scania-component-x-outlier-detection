@@ -25,7 +25,10 @@ def test_final(base,root,parts,bootstrap,models=MODELS,selected_seed=None,consol
         for seed in f['seeds']:
             d=root/'final'/m/str(seed)
             if not fit_ready(d,m): raise RuntimeError(f'Incomplete fit: {m}/{seed}')
-            if read(d/'fit.json')['frozen_digest']!=digest(f): raise RuntimeError('All final models must be fit under frozen protocol')
+            if read(d/'fit.json')['frozen_digest']!=f.get('model_plan_digests',{}).get(m,digest(f)): raise RuntimeError('All final models must be fit under frozen protocol')
+    if consolidate:
+        missing=[f'{m}/{seed}' for m in MODELS for seed in f['seeds'] if not all((root/'final'/m/str(seed)/name).is_file() for name in ('test_vehicle_scores.json','test_preparation_manifest.json','hypothesis_h1_controls.json'))]
+        if missing: raise RuntimeError('Evaluate before consolidate: '+', '.join(missing))
     test_identity=raw_source_identity(config_for(base,{'window_size':30,'stride':5,'delta':True,'clip':'none'},False))
     identity_path=root/'test_identity.json'
     if identity_path.exists() and read(identity_path)!=test_identity: raise RuntimeError('Test source changed since evaluation started')
